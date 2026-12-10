@@ -46,7 +46,13 @@ async function main(): Promise<void> {
 
   await waitForManualLogin();
 
-  // 6. 获取人工确认后的页面信息
+  // 6. 点击搜索框
+  logger.info("开始点击搜索框");
+
+  // await xhsPage.clickSearchInput();
+  await xhsPage.clickSearchInput()
+
+  // 7. 获取人工确认后的页面信息
   const pageInfo = await xhsPage.getPageInfo();
 
   logger.info(
@@ -54,7 +60,7 @@ async function main(): Promise<void> {
     "人工登录确认后的页面状态"
   );
 
-  // 7. 后续业务入口
+  // 8. 后续业务入口
   logger.info("人工登录阶段完成，准备进入业务流程");
 
   // TODO: 后续接入登录状态检测、搜索等业务
