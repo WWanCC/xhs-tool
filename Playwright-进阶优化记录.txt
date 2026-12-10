@@ -1,0 +1,195 @@
+Playwright API 教学 · 进阶优化记录
+项目：TypeScript + Node.js + Playwright Library API
+建立日期：2026-12-10
+
+【记录规则】
+基础教学优先：先掌握现有写法及原理，不因为存在更现代的方案而中断教学。
+发现更优方案时，简要说明适用条件、优缺点，并追加到本文件。
+待业务功能完成后，按需逐项验证、重构，不将所有候选方案视为必须改造项。
+
+==================================================
+001 | 自动资源管理：using / await using
+状态：待学习、待验证
+涉及文件：src/browser/BrowserManager.ts、src/main.ts
+
+当前教学写法：
+  const manager = new BrowserManager(appConfig.browser);
+  try {
+    const { page } = await manager.start();
+    // 页面操作
+  } finally {
+    await manager.close();
+  }
+
+进阶候选写法：
+  // 在 BrowserManager 类中实现 AsyncDisposable：
+  async [Symbol.asyncDispose](): Promise<void> {
+    await this.close();
+  }
+
+  // 在 async main() 内：
+  await using manager = new BrowserManager(appConfig.browser);
+  const { page } = await manager.start();
+  // 页面操作
+
+优势：作用域结束时自动调用并等待释放方法；多个资源按声明逆序释放；
+      业务异常和释放异常可以通过 SuppressedError 保留。
+注意：不是垃圾回收；不能保证释放一定成功；必须保留 CDP 外部资源归属判断；
+      需要验证项目 Node.js、TypeScript、tsx、tsconfig 和 Playwright 版本兼容性。
+      Playwright 官方当前源码中 Browser 和 BrowserContext 已实现 Symbol.asyncDispose，
+      但尚未核验本地安装版本；不要直接释放 CDP 外部默认 Context。
+参考：
+https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-2.html
+https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/await_using
+https://github.com/microsoft/playwright/blob/main/packages/playwright-core/src/client/browser.ts
+https://github.com/microsoft/playwright/blob/main/packages/playwright-core/src/client/browserContext.ts
+
+==================================================
+002 | 多异常保留：AggregateError / SuppressedError
+状态：待学习与按需采用
+涉及文件：src/browser/BrowserManager.ts、src/main.ts
+
+当前教学写法：启动失败后记录原始异常，尝试 close()，单独记录清理异常，
+最后 throw error 保留原始启动异常。清理异常仅保存在日志中。
+
+进阶候选写法：
+  throw new AggregateError([error, cleanupError], "启动及清理失败");
+
+当多个独立清理步骤分别失败时，可收集到 unknown[]，最后统一抛出 AggregateError。
+当业务失败且释放也失败时，现代显式资源管理可生成 SuppressedError，
+其 error 属性存储较晚的异常，suppressed 属性存储较早的异常。
+
+优势：保留多个异常，便于调用者诊断。
+注意：聚合会改变外层异常类型；不是所有场景都需要聚合；
+      需验证日志序列化是否保留内部异常和堆栈，避免重复日志。
+参考：
+https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AggregateError
+https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/SuppressedError
+
+==================================================
+003 | BrowserManager.close() 清理可靠性
+状态：待修复或重构（已识别局限，不代表已实现）
+涉及文件：src/browser/BrowserManager.ts
+
+当前教学写法：嵌套 try/finally，确保尝试关闭 Context、Browser 并重置引用。
+已识别局限：
+  1. Context 和 Browser 均关闭失败时，后者异常可能覆盖前者。
+  2. 关闭失败仍重置引用，可能导致无法重试清理。
+  3. CDP 模式下不关闭外部默认 Context；本程序新建 Page 的保留或关闭策略待明确。
+
+进阶方向：分别捕获各步骤异常，按需聚合；根据实际资源状态重置或保留引用；
+明确 Page、Context、Browser 的归属和关闭策略；验证重复调用及部分启动失败。
+注意：自动资源管理不会自动解决 close() 内部的上述设计问题。
+
+==================================================
+004 | main.ts 的原始业务异常保护
+状态：待学习
+涉及文件：src/main.ts
+
+当前教学写法：try 中执行任务，finally 中 await manager.close()。
+局限：如果任务和 close() 都失败，finally 中的异常可能覆盖原始任务异常。
+进阶方向：单独保存清理异常并保留主异常，或采用 await using 与 SuppressedError。
+注意：应确定日志由哪一层负责，避免相同异常重复记录。
+
+==================================================
+后续发现的进阶方案从 005 开始追加。
+
+==================================================
+005 | 优先使用语义化 Locator，避免依赖脆弱的 CSS / ElementHandle
+状态：学习中；后续按实际小红书 DOM 结构验证
+涉及文件：src/pages/XhsPage.ts、后续页面业务模块
+
+基础教学内容：
+  page.locator(selector) 可以使用 CSS 等选择器定位元素；
+  Locator 是可重复解析的定位描述，执行操作时会重新解析匹配元素，
+  并在 click/fill 等操作前执行相应的自动等待与可操作性检查。
+
+进阶最佳实践：
+  优先考虑 page.getByRole()、getByLabel()、getByPlaceholder()、
+  getByText()、getByTestId() 等用户可感知语义或稳定契约；
+  当页面没有合适的语义属性时，再使用经过 DOM 验证的 CSS / 属性选择器。
+  优先保留 Locator，不要过早获取 ElementHandle；避免无依据地使用
+  first()/nth()，先通过语义、范围和 filter() 将目标缩小到唯一元素。
+
+优势：语义化定位通常更贴近用户实际看到的界面；Locator 支持自动等待、
+      重试和动态 DOM 重新解析，比持有易失效的具体 DOM 节点引用更稳健。
+注意：小红书实际页面的 role、accessible name、placeholder 和 DOM 结构
+      必须通过当前页面检查确认，不能凭空假设；locator.all() 不会等待列表
+      加载完成，动态列表应先等待稳定条件再读取。
+参考：
+https://playwright.dev/docs/locators
+https://playwright.dev/docs/api/class-locator
+https://playwright.dev/docs/actionability
+https://playwright.dev/docs/best-practices
+
+==================================================
+后续发现的进阶方案从 006 开始追加。
+
+==================================================
+006 | 登录状态持久化：launchPersistentContext 与 storageState
+状态：V2 已整合 launchPersistentContext；storageState 作为后续可选方案
+涉及文件：src/browser/BrowserManager.ts、src/config/appConfig.ts、.gitignore
+
+当前需求：首次运行时人工登录小红书，关闭程序后再次运行仍复用同一登录状态。
+
+基础方案：
+  const context = await chromium.launchPersistentContext(userDataDir, {
+    headless: false,
+  });
+  const page = context.pages()[0] ?? await context.newPage();
+  // 页面操作
+  await context.close();
+
+关键语义：
+  1. userDataDir 是专用浏览器用户数据目录，保存浏览器配置与登录会话数据。
+  2. 每次启动必须复用同一个 userDataDir 路径。
+  3. launchPersistentContext() 返回 BrowserContext，不是 Browser。
+  4. 关闭该持久化 Context 会自动关闭浏览器。
+  5. 同一个 userDataDir 不允许同时启动多个浏览器实例。
+  6. 不要指向日常 Chrome 的默认 User Data 目录；使用项目专用目录。
+  7. 用户数据目录含有敏感登录凭据，应加入 .gitignore，不上传、不分享。
+  8. 持久化不保证平台永不要求重新登录；Cookie/会话仍可能过期或被服务端撤销。
+
+可选替代方案：
+  使用 browserContext.storageState() 将 cookies、localStorage 等认证状态保存为 JSON，
+  再通过 browser.newContext({ storageState }) 在新 Context 中恢复。
+
+两种方案区别：
+  - launchPersistentContext：复用完整浏览器用户数据目录，适合人工登录后长期复用同一浏览器配置。
+  - storageState：保存认证状态快照，适合在多个隔离 Context / 自动化任务之间复用登录状态；不是完整浏览器配置备份。
+  - storageState 默认不等于完整持久化用户配置；sessionStorage 需要单独处理，IndexedDB 是否保存取决于版本与选项。
+
+本项目当前选择 launchPersistentContext，先完成首次登录与重启复用验证，再集成到 BrowserManager。
+参考：
+https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context
+https://playwright.dev/docs/auth
+https://playwright.dev/docs/api/class-browsercontext
+
+==================================================
+
+==================================================
+007 | BrowserManager 多模式资源生命周期管理
+状态：V2 已实现，待用户本机分别验证 CDP / Persistent / Launch
+涉及文件：src/browser/BrowserManager.ts、src/config/appConfig.ts、src/main.ts
+
+V2 支持三种模式：
+  - cdp：connectOverCDP() 连接外部 Chrome。默认 BrowserContext 不属于本管理器，
+    不调用 context.close()；只关闭本管理器新建的 Page，然后 browser.close() 断开连接。
+  - launch：launch() + newContext()。先关闭本管理器创建的 Context，再关闭 Browser。
+  - persistent：launchPersistentContext() 返回 BrowserContext；关闭该 Context 会自动关闭浏览器。
+    context.browser() 的公开类型是 Browser | null，因此 BrowserSession.browser 也声明为可空。
+
+实现要点：
+  1. Page、Context、Browser 分别跟踪所有权，避免误关外部 Chrome 默认 Context。
+  2. 清理步骤分别捕获异常，尽可能继续后续清理；多个清理异常使用 AggregateError 保留。
+  3. Persistent Context 关闭失败且 Browser 仍连接时，尝试 Browser.close() 兜底。
+  4. 同一 userDataDir 不可同时被多个浏览器实例使用。
+  5. data/ 与 logs/ 加入 .gitignore；压缩包不携带真实用户数据目录和日志。
+
+参考：
+https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context
+https://playwright.dev/docs/api/class-browsercontext#browser-context-browser
+https://playwright.dev/docs/api/class-browser#browser-close
+https://developer.chrome.com/blog/remote-debugging-port
+
+==================================================
