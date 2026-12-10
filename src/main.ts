@@ -8,8 +8,8 @@ import { stdin, stdout } from "node:process";
 
 const logger = createLogger("main");
 
-// 等待人工确认
-async function waitForManualConfirmation(): Promise<void> {
+// 等待用户完成人工登录
+async function waitForManualLogin(): Promise<void> {
   const rl = createInterface({
     input: stdin,
     output: stdout,
@@ -17,7 +17,8 @@ async function waitForManualConfirmation(): Promise<void> {
 
   try {
     await rl.question(
-      "\n请检查浏览器中的小红书登录状态。\n如果尚未登录，请先在浏览器中手动登录。\n确认完成后，回到这里按 Enter 关闭浏览器...",
+      "\n浏览器已经打开，请完成小红书登录。\n" +
+      "登录成功后，回到终端按 Enter 继续执行程序...\n"
     );
   } finally {
     rl.close();
@@ -46,18 +47,35 @@ async function main(): Promise<void> {
       url: page.url(),
       title: await page.title(),
     },
-    "页面加载完成",
+    "小红书页面加载完成"
   );
 
-  // 4. 等待人工检查登录状态
-  logger.info("浏览器保持打开，等待人工检查登录状态");
+  // 4. 等待人工登录
+  logger.info("等待用户完成登录");
 
-  await waitForManualConfirmation();
+  await waitForManualLogin();
 
-  // 5. 人工确认完成
-  logger.info("人工检查结束，程序准备关闭浏览器");
+  // 5. 用户按下 Enter，继续执行
+  logger.info("收到用户确认，继续执行后续业务");
 
-  logger.info("程序正常运行结束");
+  // 6. 获取人工登录后的页面状态
+  logger.info(
+    {
+      url: page.url(),
+      title: await page.title(),
+    },
+    "人工登录确认后的页面状态"
+  );
+
+  // ==================================
+  // 后续业务代码从这里开始
+  // ==================================
+
+  logger.info("人工登录阶段完成，准备进入业务流程");
+
+  // TODO: 后续接入 XhsPage、登录状态检测、搜索等业务
+
+  logger.info("当前业务流程执行完成");
 
   // main() 作用域结束时，await using 自动释放浏览器
 }
@@ -69,7 +87,7 @@ main().catch((error: unknown) => {
   } else {
     logger.error(
       { thrownValue: String(error) },
-      "程序运行失败",
+      "程序运行失败"
     );
   }
 

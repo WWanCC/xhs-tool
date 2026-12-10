@@ -1,0 +1,12 @@
+{
+  "changelists": [
+    {
+      "name": "Default",
+      "files": [
+        "src/main.ts",
+        ".vscode/changelists.json"
+      ]
+    }
+  ],
+  "active": "Default"
+}
