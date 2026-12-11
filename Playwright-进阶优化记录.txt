@@ -1,3 +1,4 @@
+
 Playwright API 教学 · 进阶优化记录
 项目：TypeScript + Node.js + Playwright Library API
 建立日期：2026-12-10
@@ -92,9 +93,6 @@ https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects
 注意：应确定日志由哪一层负责，避免相同异常重复记录。
 
 ==================================================
-后续发现的进阶方案从 005 开始追加。
-
-==================================================
 005 | 优先使用语义化 Locator，避免依赖脆弱的 CSS / ElementHandle
 状态：学习中；后续按实际小红书 DOM 结构验证
 涉及文件：src/pages/XhsPage.ts、后续页面业务模块
@@ -121,9 +119,6 @@ https://playwright.dev/docs/locators
 https://playwright.dev/docs/api/class-locator
 https://playwright.dev/docs/actionability
 https://playwright.dev/docs/best-practices
-
-==================================================
-后续发现的进阶方案从 006 开始追加。
 
 ==================================================
 006 | 登录状态持久化：launchPersistentContext 与 storageState
@@ -157,15 +152,13 @@ https://playwright.dev/docs/best-practices
 两种方案区别：
   - launchPersistentContext：复用完整浏览器用户数据目录，适合人工登录后长期复用同一浏览器配置。
   - storageState：保存认证状态快照，适合在多个隔离 Context / 自动化任务之间复用登录状态；不是完整浏览器配置备份。
-  - storageState 默认不等于完整持久化用户配置；sessionStorage 需要单独处理，IndexedDB 是否保存取决于版本与选项。
+  - storageState 默认不等于完整浏览器用户配置；sessionStorage 需要单独处理，IndexedDB 是否保存取决于版本与选项。
 
 本项目当前选择 launchPersistentContext，先完成首次登录与重启复用验证，再集成到 BrowserManager。
 参考：
 https://playwright.dev/docs/api/class-browsertype#browser-type-launch-persistent-context
 https://playwright.dev/docs/auth
 https://playwright.dev/docs/api/class-browsercontext
-
-==================================================
 
 ==================================================
 007 | BrowserManager 多模式资源生命周期管理
@@ -177,7 +170,7 @@ V2 支持三种模式：
     不调用 context.close()；只关闭本管理器新建的 Page，然后 browser.close() 断开连接。
   - launch：launch() + newContext()。先关闭本管理器创建的 Context，再关闭 Browser。
   - persistent：launchPersistentContext() 返回 BrowserContext；关闭该 Context 会自动关闭浏览器。
-    context.browser() 的公开类型是 Browser | null，因此 BrowserSession.browser 也声明为可空。
+    context.browser() 的公开返回类型是 Browser | null，因此 BrowserSession.browser 也声明为可空。
 
 实现要点：
   1. Page、Context、Browser 分别跟踪所有权，避免误关外部 Chrome 默认 Context。
@@ -192,4 +185,40 @@ https://playwright.dev/docs/api/class-browsercontext#browser-context-browser
 https://playwright.dev/docs/api/class-browser#browser-close
 https://developer.chrome.com/blog/remote-debugging-port
 
+==================================================
+008 | JSON + Set：按搜索关键词持久化已处理笔记 ID
+状态：实现方案已编写；待本机 typecheck 与重启回归验证
+涉及文件：src/services/NoteProgressStore.ts、src/main.ts、data/note-progress.json
+
+需求：
+  同一搜索关键词再次运行时，跳过以前已经处理过的笔记；
+  不同关键词的进度互相隔离；不提供程序内清空功能。
+
+当前方案：
+  1. 使用 data/note-progress.json 保存 version 和 keywords。
+  2. 每个关键词对应一个笔记 ID 数组。
+  3. 启动时读取 JSON，将当前关键词的 ID 加载到 Set。
+  4. 遍历时通过 Set.has() 做平均 O(1) 查找。
+  5. 笔记详情成功关闭后，调用 markProcessed() 写入 ID。
+  6. 每次写入先生成同目录临时文件，再通过 rename 替换目标 JSON，降低直接覆盖造成截断的风险。
+  7. JSON 结构损坏或版本不支持时停止运行，避免静默覆盖历史记录。
+  8. 需要清空进度时，由用户手动编辑或删除 JSON 文件。
+
+优势：
+  - 实现简单，无需引入数据库依赖。
+  - 关键词之间相互隔离。
+  - Set 适合大量 ID 的快速去重。
+  - 原子替换降低写文件过程中留下半截 JSON 的风险。
+
+局限与后续候选：
+  - 当前每成功处理一篇笔记就重写整个 JSON，单次写入成本随 ID 总量增长。
+  - 对当前预计的数千至数万条 ID，JSON 足够简单实用。
+  - 如果以后增长到百万级数据、需要多进程并发或复杂查询，可评估 JSONL 追加日志或 SQLite。
+  - rename 的具体原子性与持久性依赖操作系统和文件系统，不能视为数据库事务或断电级保证。
+  - 单文件方案默认单个程序实例写入；Node.js 文件系统 Promise API 不提供并发修改同步保证，多实例同时运行时需要额外的文件锁或事务机制。
+  - 若程序在详情关闭后、写入完成前突然退出，当前这一篇可能在重启后再次处理。
+
+参考：
+https://nodejs.org/api/fs.html#fspromisesrenameoldpath-newpath
+https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Set
 ==================================================

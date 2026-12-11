@@ -2,6 +2,7 @@
 import { appConfig } from "./config/appConfig.js";
 import { BrowserManager } from "./browser/BrowserManager.js";
 import { XhsPage } from "./pages/XhsPage.js";
+import { NoteProgressStore } from "./services/NoteProgressStore.js";
 import { createLogger } from "./logger/index.js";
 
 import { createInterface } from "node:readline/promises";
@@ -47,7 +48,8 @@ async function askKeyword(): Promise<string> {
 // ==============================
 
 async function processNoteBatches(
-  xhsPage: XhsPage
+  xhsPage: XhsPage,
+  progressStore: NoteProgressStore
 ): Promise<void> {
 
   // 1. 获取首批笔记数量
@@ -58,9 +60,17 @@ async function processNoteBatches(
     "首批 DOM 中找到的笔记数量"
   );
 
-  // 2. 使用笔记 ID 作为唯一标识
-  // 不再使用完整 href，避免 URL 参数变化造成重复处理
-  const processedNoteIds = new Set<string>();
+  // 2. 使用持久化的笔记 ID 作为唯一标识
+  // 同一关键词重启程序后，会自动恢复之前的处理记录。
+  const processedNoteIds = progressStore.processedNoteIds;
+
+  logger.info(
+    {
+      restoredProcessedCount: processedNoteIds.size,
+      progressFile: progressStore.storagePath,
+    },
+    "已恢复当前关键词的历史处理进度"
+  );
 
   // ==============================
   // 处理参数
@@ -84,6 +94,7 @@ async function processNoteBatches(
   // 统计信息
   // ==============================
 
+  // totalProcessed 只统计本次运行新增处理的笔记。
   let totalProcessed = 0;
   let batchNumber = 1;
   let consecutiveEmptyScrolls = 0;
@@ -120,12 +131,12 @@ async function processNoteBatches(
           noteNumber: totalProcessed + 1,
           domCount: currentNoteIds.length,
           totalProcessed,
+          restoredProcessedCount: processedNoteIds.size,
         },
         "开始处理当前 DOM 中的下一篇笔记"
       );
 
       // 1. 打开指定索引的笔记
-      // 返回值现在是 noteId，而不是完整 href
       const openedNoteId = await xhsPage.openNoteByIndex(
         nextIndex
       );
@@ -139,8 +150,17 @@ async function processNoteBatches(
       // 3. 关闭当前笔记
       await xhsPage.closeNoteDetail();
 
-      // 4. 只有成功关闭后才标记为已处理
-      processedNoteIds.add(openedNoteId);
+      // 4. 只有详情成功关闭后，才写入持久化记录。
+      const wasRecorded = await progressStore.markProcessed(
+        openedNoteId
+      );
+
+      if (!wasRecorded) {
+        throw new Error(
+          `实际打开的笔记 ID 已存在于持久化记录中：${openedNoteId}。` +
+          "可能是动态 DOM 在读取索引和点击之间发生了变化；为避免错误计数，已停止遍历。"
+        );
+      }
 
       totalProcessed++;
       processedInCurrentBatch++;
@@ -150,11 +170,11 @@ async function processNoteBatches(
           batchNumber,
           index: nextIndex,
           processedInCurrentBatch,
-          totalProcessed,
+          processedThisRun: totalProcessed,
           processedNoteId: openedNoteId,
-          uniqueProcessedCount: processedNoteIds.size,
+          totalPersistedForKeyword: processedNoteIds.size,
         },
-        "当前笔记处理完成"
+        "当前笔记处理完成，进度已保存"
       );
 
       // 继续读取当前 DOM
@@ -169,7 +189,8 @@ async function processNoteBatches(
       {
         batchNumber,
         processedInCurrentBatch,
-        totalProcessed,
+        processedThisRun: totalProcessed,
+        totalPersistedForKeyword: processedNoteIds.size,
       },
       "当前 DOM 批次处理完成"
     );
@@ -212,7 +233,7 @@ async function processNoteBatches(
       logger.info(
         {
           batchNumber,
-          totalProcessed,
+          processedThisRun: totalProcessed,
         },
         "检测到新笔记，开始下一批"
       );
@@ -229,7 +250,7 @@ async function processNoteBatches(
         {
           consecutiveEmptyScrolls,
           maxConsecutiveEmptyScrolls,
-          totalProcessed,
+          processedThisRun: totalProcessed,
         },
         "滚动后暂未发现新笔记"
       );
@@ -242,10 +263,10 @@ async function processNoteBatches(
 
   logger.info(
     {
-      totalProcessed,
+      processedThisRun: totalProcessed,
       batchNumber,
       consecutiveEmptyScrolls,
-      uniqueProcessedNotes: processedNoteIds.size,
+      totalPersistedForKeyword: processedNoteIds.size,
     },
     "连续多次滚动未发现新笔记，停止处理"
   );
@@ -294,7 +315,19 @@ async function main(): Promise<void> {
     "已获取用户搜索关键词"
   );
 
-  // 8. 随机间隔逐字输入
+  // 8. 加载当前关键词的历史处理记录
+  const progressStore = await NoteProgressStore.open(keyword);
+
+  logger.info(
+    {
+      keyword,
+      progressFile: progressStore.storagePath,
+      restoredProcessedCount: progressStore.processedNoteIds.size,
+    },
+    "当前关键词的断点续接信息已准备完成"
+  );
+
+  // 9. 随机间隔逐字输入
   logger.info("开始输入搜索关键词");
 
   await xhsPage.typeSearchKeyword(
@@ -303,12 +336,12 @@ async function main(): Promise<void> {
     250
   );
 
-  // 9. 提交搜索
+  // 10. 提交搜索
   logger.info("准备提交搜索");
 
   await xhsPage.submitSearch();
 
-  // 10. 获取搜索结果页面信息
+  // 11. 获取搜索结果页面信息
   const searchPageInfo = await xhsPage.getPageInfo();
 
   logger.info(
@@ -316,10 +349,10 @@ async function main(): Promise<void> {
     "搜索结果页面加载完成"
   );
 
-  // 11. 动态批次处理笔记
-  await processNoteBatches(xhsPage);
+  // 12. 动态批次处理笔记
+  await processNoteBatches(xhsPage, progressStore);
 
-  // 12. 等待人工确认
+  // 13. 等待人工确认
   await askQuestion(
     "\n当前搜索结果中的笔记已经处理完成。\n" +
     "请检查浏览器，确认后按 Enter 结束程序...\n"
