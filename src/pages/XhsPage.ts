@@ -1,5 +1,5 @@
 
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -17,6 +17,21 @@ export class XhsPage {
 
   // 接收 BrowserManager 创建的 Page
   constructor(private readonly page: Page) {}
+
+  // ==============================
+  // 内部定位方法
+  // ==============================
+
+  // 获取当前页面所有笔记封面链接
+  private getNoteCoverLinks(): Locator {
+    return this.page.locator(
+      'a.cover[href^="/search_result/"]'
+    );
+  }
+
+  // ==============================
+  // 页面基础操作
+  // ==============================
 
   // 打开小红书
   async open(url: string): Promise<void> {
@@ -39,6 +54,10 @@ export class XhsPage {
       title: await this.page.title(),
     };
   }
+
+  // ==============================
+  // 搜索功能
+  // ==============================
 
   // 点击搜索框
   async clickSearchInput(): Promise<void> {
@@ -195,7 +214,6 @@ export class XhsPage {
     }
 
     // 4. 创建 URL 等待任务
-    // 注意：这里先不使用 await
     const navigationPromise = this.page.waitForURL(
       (url) => url.pathname === "/search_result_ai",
       {
@@ -220,6 +238,236 @@ export class XhsPage {
       "已进入小红书搜索结果页面"
     );
   }
+
+  // ==============================
+  // 笔记列表操作
+  // ==============================
+
+  // 获取当前 DOM 中的笔记数量
+ 
+  // 获取当前 DOM 中的笔记数量
+  async getNoteCount(): Promise<number> {
+    this.logger.info("开始获取当前笔记数量");
+
+    // 1. 定位所有笔记封面
+    const coverLinks = this.getNoteCoverLinks();
+
+    // 2. 先等待第一篇笔记真正出现
+    try {
+      await coverLinks.first().waitFor({
+        state: "visible",
+        timeout: 15000,
+      });
+    } catch (error: unknown) {
+
+      // 3. 等待失败时，收集 DOM 诊断信息
+      const diagnostics = await this.page.evaluate(() => {
+        const covers = Array.from(
+          document.querySelectorAll<HTMLAnchorElement>("a.cover")
+        );
+
+        const resultLinks = Array.from(
+          document.querySelectorAll<HTMLAnchorElement>(
+            'a[href*="/search_result/"]'
+          )
+        );
+
+        return {
+          url: window.location.href,
+          title: document.title,
+
+          // 所有 a.cover 数量
+          coverCount: covers.length,
+
+          // 所有包含 search_result 的链接数量
+          searchResultLinkCount: resultLinks.length,
+
+          // 当前使用的完整选择器匹配数量
+          exactSelectorCount: document.querySelectorAll(
+            'a.cover[href^="/search_result/"]'
+          ).length,
+
+          // 抽取前五个匹配链接，检查实际 DOM
+          sampleResultLinks: resultLinks
+            .slice(0, 5)
+            .map((link) => ({
+              href: link.getAttribute("href"),
+              className: link.className,
+              width: link.getBoundingClientRect().width,
+              height: link.getBoundingClientRect().height,
+            })),
+
+          // 获取页面部分文本，辅助判断页面状态
+          bodyText: document.body.innerText.slice(0, 500),
+        };
+      });
+
+      this.logger.error(
+        {
+          err: error,
+          diagnostics,
+        },
+        "等待搜索结果笔记封面失败"
+      );
+
+      throw error;
+    }
+
+    // 4. 笔记出现后，再获取数量
+    const count = await coverLinks.count();
+
+    if (count === 0) {
+      throw new Error("等待结束后仍然没有找到笔记");
+    }
+
+    // 5. 记录结果
+    this.logger.info(
+      { count },
+      "当前 DOM 中找到的笔记数量"
+    );
+
+    return count;
+  }
+
+
+  // 根据索引打开指定笔记
+  async openNoteByIndex(index: number): Promise<void> {
+    this.logger.info(
+      { index },
+      "开始打开指定索引的笔记"
+    );
+
+    // 1. 检查索引是否合法
+    if (
+      !Number.isInteger(index) ||
+      index < 0
+    ) {
+      throw new Error(
+        `笔记索引不合法：${index}`
+      );
+    }
+
+    // 2. 定位所有笔记封面
+    const coverLinks = this.getNoteCoverLinks();
+
+    // 3. 获取当前笔记数量
+    const count = await coverLinks.count();
+
+    if (count === 0) {
+      throw new Error("当前页面没有找到笔记");
+    }
+
+    // 4. 检查索引是否越界
+    if (index >= count) {
+      throw new Error(
+        `笔记索引越界，当前数量：${count}，请求索引：${index}`
+      );
+    }
+
+    // 5. 获取指定索引的笔记
+    const noteCover = coverLinks.nth(index);
+
+    // 6. 等待笔记封面可见
+    await noteCover.waitFor({
+      state: "visible",
+      timeout: 15000,
+    });
+
+    // 7. 获取笔记详情链接
+    const noteHref = await noteCover.getAttribute("href");
+
+    if (!noteHref) {
+      throw new Error(
+        `第 ${index + 1} 篇笔记没有详情链接`
+      );
+    }
+
+    // 8. 解析笔记链接
+    const noteUrl = new URL(
+      noteHref,
+      this.page.url()
+    );
+
+    // 提取笔记 ID
+    const pathSegments = noteUrl.pathname
+      .split("/")
+      .filter(Boolean);
+
+    const noteId = pathSegments[
+      pathSegments.length - 1
+    ];
+
+    if (!noteId) {
+      throw new Error(
+        `无法提取第 ${index + 1} 篇笔记的 ID`
+      );
+    }
+
+    // 9. 允许两种详情页路径
+    const expectedPaths = new Set([
+      `/search_result/${noteId}`,
+      `/explore/${noteId}`,
+    ]);
+
+    this.logger.info(
+      {
+        index,
+        noteNumber: index + 1,
+        noteHref,
+        noteId,
+        expectedPaths: [...expectedPaths],
+      },
+      "已获取目标笔记信息"
+    );
+
+    // 10. 确认上一条笔记的详情已经关闭
+    const detailMask = this.page.locator(
+      ".note-detail-mask"
+    );
+
+    await detailMask.waitFor({
+      state: "hidden",
+      timeout: 10000,
+    });
+
+    // 11. 创建 URL 等待任务
+    const navigationPromise = this.page.waitForURL(
+      (url) => expectedPaths.has(url.pathname),
+      {
+        timeout: 15000,
+        waitUntil: "commit",
+      }
+    );
+
+    // 12. 点击封面，同时等待 URL 变化
+    await Promise.all([
+      navigationPromise,
+      noteCover.click(),
+    ]);
+
+    // 13. 等待笔记详情弹层出现
+    await detailMask.waitFor({
+      state: "visible",
+      timeout: 15000,
+    });
+
+    // 14. 获取笔记详情页面信息
+    const pageInfo = await this.getPageInfo();
+
+    this.logger.info(
+      {
+        index,
+        noteNumber: index + 1,
+        noteId,
+        ...pageInfo,
+      },
+      "指定笔记打开成功"
+    );
+  }
+
+  // ==============================
+  // 笔记详情关闭
+  // ==============================
 
   // 随机点击遮罩空白区域，关闭笔记详情
   async closeNoteDetail(): Promise<void> {
