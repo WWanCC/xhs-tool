@@ -3,6 +3,7 @@ import { appConfig } from "./config/appConfig.js";
 import { BrowserManager } from "./browser/BrowserManager.js";
 import { XhsPage } from "./pages/XhsPage.js";
 import { NoteProgressStore } from "./services/NoteProgressStore.js";
+import { TaskController } from "./services/TaskController.js";
 import { createLogger } from "./logger/index.js";
 
 import { createInterface } from "node:readline/promises";
@@ -11,11 +12,30 @@ import { stdin, stdout } from "node:process";
 const logger = createLogger("main");
 
 // ==============================
+// 类型定义
+// ==============================
+
+type ProcessingEndReason =
+  | "target-reached"
+  | "user-stopped"
+  | "search-exhausted";
+
+interface ProcessingSummary {
+  targetCount: number;
+  processedThisRun: number;
+  totalProcessedForKeyword: number;
+  endReason: ProcessingEndReason;
+}
+
+// ==============================
 // 终端交互
 // ==============================
 
 // 获取用户输入
-async function askQuestion(message: string): Promise<string> {
+async function askQuestion(
+  message: string
+): Promise<string> {
+
   const rl = createInterface({
     input: stdin,
     output: stdout,
@@ -23,6 +43,7 @@ async function askQuestion(message: string): Promise<string> {
 
   try {
     return await rl.question(message);
+
   } finally {
     rl.close();
   }
@@ -30,7 +51,9 @@ async function askQuestion(message: string): Promise<string> {
 
 // 获取非空搜索关键词
 async function askKeyword(): Promise<string> {
+
   while (true) {
+
     const keyword = (
       await askQuestion("\n请输入搜索关键词：")
     ).trim();
@@ -39,7 +62,35 @@ async function askKeyword(): Promise<string> {
       return keyword;
     }
 
-    logger.warn("搜索关键词不能为空，请重新输入");
+    logger.warn(
+      "搜索关键词不能为空，请重新输入"
+    );
+  }
+}
+
+// 获取本次计划处理数量
+async function askPositiveInteger(
+  message: string
+): Promise<number> {
+
+  while (true) {
+
+    const rawValue = (
+      await askQuestion(message)
+    ).trim();
+
+    const value = Number(rawValue);
+
+    if (
+      Number.isSafeInteger(value) &&
+      value > 0
+    ) {
+      return value;
+    }
+
+    logger.warn(
+      "请输入大于 0 的安全整数"
+    );
   }
 }
 
@@ -49,24 +100,29 @@ async function askKeyword(): Promise<string> {
 
 async function processNoteBatches(
   xhsPage: XhsPage,
-  progressStore: NoteProgressStore
-): Promise<void> {
+  progressStore: NoteProgressStore,
+  targetCount: number,
+  taskController: TaskController
+): Promise<ProcessingSummary> {
 
   // 1. 获取首批笔记数量
   const initialNoteCount = await xhsPage.getNoteCount();
 
   logger.info(
-    { initialNoteCount },
-    "首批 DOM 中找到的笔记数量"
+    {
+      initialNoteCount,
+      targetCount,
+    },
+    "首批笔记加载完成，准备开始处理"
   );
 
-  // 2. 使用持久化的笔记 ID 作为唯一标识
-  // 同一关键词重启程序后，会自动恢复之前的处理记录。
+  // 2. 获取当前关键词历史处理记录
   const processedNoteIds = progressStore.processedNoteIds;
 
   logger.info(
     {
-      restoredProcessedCount: processedNoteIds.size,
+      restoredProcessedCount: progressStore.processedCount,
+      targetCount,
       progressFile: progressStore.storagePath,
     },
     "已恢复当前关键词的历史处理进度"
@@ -94,24 +150,63 @@ async function processNoteBatches(
   // 统计信息
   // ==============================
 
-  // totalProcessed 只统计本次运行新增处理的笔记。
+  // 本次运行新增处理数量
   let totalProcessed = 0;
+
+  // 当前批次
   let batchNumber = 1;
+
+  // 连续未发现新笔记次数
   let consecutiveEmptyScrolls = 0;
+
+  // 当前批次处理数量
   let processedInCurrentBatch = 0;
+
+  // 默认结束原因
+  let endReason: ProcessingEndReason = "search-exhausted";
 
   // ==============================
   // 开始动态批次循环
   // ==============================
 
-  while (
-    consecutiveEmptyScrolls < maxConsecutiveEmptyScrolls
-  ) {
+  while (totalProcessed < targetCount) {
 
-    // 每次循环重新读取当前 DOM 中的笔记 ID
+    // ==============================
+    // 0. 检查暂停 / 停止状态
+    // ==============================
+
+    const canContinue =
+      await taskController.checkpoint();
+
+    if (!canContinue) {
+
+      endReason = "user-stopped";
+
+      logger.info(
+        "收到停止请求，结束笔记遍历"
+      );
+
+      break;
+    }
+
+    // ==============================
+    // 1. 重新读取当前 DOM
+    // ==============================
+
     const currentNoteIds = await xhsPage.getNoteIds();
 
-    // 找到第一篇尚未处理的笔记 ID
+    // DOM 读取过程中也可能收到暂停或停止请求
+    if (!(await taskController.checkpoint())) {
+
+      endReason = "user-stopped";
+
+      break;
+    }
+
+    // ==============================
+    // 2. 查找下一篇未处理笔记
+    // ==============================
+
     const nextNoteId = currentNoteIds.find(
       (noteId): noteId is string =>
         noteId !== null &&
@@ -129,60 +224,117 @@ async function processNoteBatches(
           batchNumber,
           noteId: nextNoteId,
           noteNumber: totalProcessed + 1,
+          targetCount,
+          progress: `${totalProcessed}/${targetCount}`,
           domCount: currentNoteIds.length,
-          totalProcessed,
-          restoredProcessedCount: processedNoteIds.size,
+          historicalCount: progressStore.processedCount,
         },
-        "开始根据笔记 ID 处理下一篇笔记"
+        "开始处理下一篇笔记"
       );
 
-      // 1. 根据 ID 打开笔记
-      const openedNoteId = await xhsPage.openNoteById(
-        nextNoteId
-      );
+      // ==============================
+      // 3. 根据 ID 打开笔记
+      // ==============================
 
-      // 2. 再次确认打开的 ID 正确
+      const openedNoteId =
+        await xhsPage.openNoteById(nextNoteId);
+
+      // 再次验证 ID
       if (openedNoteId !== nextNoteId) {
+
         throw new Error(
           `目标笔记 ID 不匹配：预期 ${nextNoteId}，实际 ${openedNoteId}`
         );
       }
 
-      // 3. 笔记详情随机停留
+      // ==============================
+      // 4. 随机停留
+      // ==============================
+
       await xhsPage.waitRandomDuration(
         minDwellTime,
         maxDwellTime
       );
 
-      // 4. 关闭当前笔记
+      // ==============================
+      // 5. 关闭笔记详情
+      // ==============================
+
       await xhsPage.closeNoteDetail();
 
-      // 5. 只有详情成功关闭后，才写入持久化记录
-      const wasRecorded = await progressStore.markProcessed(
-        openedNoteId
-      );
+      // ==============================
+      // 6. 持久化
+      // ==============================
+
+      const wasRecorded =
+        await progressStore.markProcessed(openedNoteId);
 
       if (!wasRecorded) {
+
         throw new Error(
-          `实际打开的笔记 ID 已存在于持久化记录中：${openedNoteId}`
+          `笔记 ID 已经存在于持久化记录中：${openedNoteId}`
         );
       }
 
+      // ==============================
+      // 7. 更新本次统计
+      // ==============================
+
       totalProcessed++;
+
       processedInCurrentBatch++;
 
       logger.info(
         {
           batchNumber,
           processedInCurrentBatch,
+
+          // 本次新增数量
           processedThisRun: totalProcessed,
+
+          // 本次目标
+          targetCount,
+
+          // 当前关键词累计数量
+          totalPersistedForKeyword:
+            progressStore.processedCount,
+
           processedNoteId: openedNoteId,
-          totalPersistedForKeyword: processedNoteIds.size,
         },
         "当前笔记处理完成，进度已保存"
       );
 
-      // 继续读取当前 DOM
+      // ==============================
+      // 8. 检查是否达到目标
+      // ==============================
+
+      if (totalProcessed >= targetCount) {
+
+        endReason = "target-reached";
+
+        logger.info(
+          {
+            targetCount,
+            processedThisRun: totalProcessed,
+          },
+          "已达到本次预设处理数量"
+        );
+
+        break;
+      }
+
+      // ==============================
+      // 9. 检查暂停 / 停止
+      // ==============================
+
+      if (!(await taskController.checkpoint())) {
+
+        endReason = "user-stopped";
+
+        break;
+      }
+
+      // 继续处理下一篇
       continue;
     }
 
@@ -195,12 +347,48 @@ async function processNoteBatches(
         batchNumber,
         processedInCurrentBatch,
         processedThisRun: totalProcessed,
-        totalPersistedForKeyword: processedNoteIds.size,
+        targetCount,
       },
-      "当前 DOM 批次处理完成"
+      "当前 DOM 中没有新的未处理笔记"
     );
 
-    // 5. 随机生成滚动距离
+    // ==============================
+    // 10. 检查搜索结果是否耗尽
+    // ==============================
+
+    if (
+      consecutiveEmptyScrolls >=
+      maxConsecutiveEmptyScrolls
+    ) {
+
+      endReason = "search-exhausted";
+
+      logger.warn(
+        {
+          consecutiveEmptyScrolls,
+          processedThisRun: totalProcessed,
+        },
+        "连续多次滚动没有发现新笔记，停止遍历"
+      );
+
+      break;
+    }
+
+    // ==============================
+    // 11. 检查暂停 / 停止
+    // ==============================
+
+    if (!(await taskController.checkpoint())) {
+
+      endReason = "user-stopped";
+
+      break;
+    }
+
+    // ==============================
+    // 12. 随机生成滚动距离
+    // ==============================
+
     const scrollDistance =
       Math.floor(
         Math.random() *
@@ -215,39 +403,60 @@ async function processNoteBatches(
       "准备滚动加载下一批笔记"
     );
 
-    // 6. 执行向下滚动
+    // ==============================
+    // 13. 执行滚动
+    // ==============================
+
     await xhsPage.scrollDown(scrollDistance);
 
-    // 7. 等待新笔记出现
+    // 滚动期间可能收到停止请求
+    if (!(await taskController.checkpoint())) {
+
+      endReason = "user-stopped";
+
+      break;
+    }
+
+    // ==============================
+    // 14. 等待新笔记出现
+    // ==============================
+
     const hasNewNotes =
       await xhsPage.waitForUnprocessedNotes(
         [...processedNoteIds],
         newNotesWaitTimeout
       );
 
+    // 等待期间也可能收到暂停 / 停止请求
+    if (!(await taskController.checkpoint())) {
+
+      endReason = "user-stopped";
+
+      break;
+    }
+
     // ==============================
-    // 检测到新笔记
+    // 15. 判断是否发现新笔记
     // ==============================
 
     if (hasNewNotes) {
 
       batchNumber++;
+
       processedInCurrentBatch = 0;
+
       consecutiveEmptyScrolls = 0;
 
       logger.info(
         {
           batchNumber,
           processedThisRun: totalProcessed,
+          targetCount,
         },
-        "检测到新笔记，开始下一批"
+        "发现新笔记，开始下一批"
       );
 
     } else {
-
-      // ==============================
-      // 没有检测到新笔记
-      // ==============================
 
       consecutiveEmptyScrolls++;
 
@@ -256,6 +465,7 @@ async function processNoteBatches(
           consecutiveEmptyScrolls,
           maxConsecutiveEmptyScrolls,
           processedThisRun: totalProcessed,
+          targetCount,
         },
         "滚动后暂未发现新笔记"
       );
@@ -263,18 +473,34 @@ async function processNoteBatches(
   }
 
   // ==============================
-  // 处理结束
+  // 最终结束原因
   // ==============================
 
+  if (totalProcessed >= targetCount) {
+    endReason = "target-reached";
+  }
+
+  // ==============================
+  // 返回统计信息
+  // ==============================
+
+  const summary: ProcessingSummary = {
+    targetCount,
+
+    processedThisRun: totalProcessed,
+
+    totalProcessedForKeyword:
+      progressStore.processedCount,
+
+    endReason,
+  };
+
   logger.info(
-    {
-      processedThisRun: totalProcessed,
-      batchNumber,
-      consecutiveEmptyScrolls,
-      totalPersistedForKeyword: processedNoteIds.size,
-    },
-    "连续多次滚动未发现新笔记，停止处理"
+    summary,
+    "笔记处理任务结束"
   );
+
+  return summary;
 }
 
 // ==============================
@@ -282,10 +508,13 @@ async function processNoteBatches(
 // ==============================
 
 async function main(): Promise<void> {
+
   logger.info("程序开始运行");
 
   // 1. 创建浏览器管理器
-  await using manager = new BrowserManager(appConfig.browser);
+  await using manager = new BrowserManager(
+    appConfig.browser
+  );
 
   // 2. 启动浏览器
   const { page } = await manager.start();
@@ -297,7 +526,9 @@ async function main(): Promise<void> {
   await xhsPage.open(appConfig.baseUrl);
 
   // 5. 等待人工登录
-  logger.info("等待登录，登录后按 Enter 继续");
+  logger.info(
+    "等待登录，登录后按 Enter 继续"
+  );
 
   await askQuestion(
     "\n等待登录...\n" +
@@ -312,27 +543,60 @@ async function main(): Promise<void> {
     "人工登录确认后的页面状态"
   );
 
-  // 7. 获取用户输入的搜索关键词
+  // 7. 获取搜索关键词
   const keyword = await askKeyword();
 
   logger.info(
     { keyword },
-    "已获取用户搜索关键词"
+    "已获取搜索关键词"
   );
 
-  // 8. 加载当前关键词的历史处理记录
-  const progressStore = await NoteProgressStore.open(keyword);
+  // 8. 加载历史处理记录
+  const progressStore =
+    await NoteProgressStore.open(keyword);
 
   logger.info(
     {
       keyword,
       progressFile: progressStore.storagePath,
-      restoredProcessedCount: progressStore.processedNoteIds.size,
+      restoredProcessedCount:
+        progressStore.processedCount,
     },
     "当前关键词的断点续接信息已准备完成"
   );
 
-  // 9. 随机间隔逐字输入
+  // ==============================
+  // 本次任务数量
+  // ==============================
+
+  // 9. 输入本次新增处理数量
+  const targetCount = await askPositiveInteger(
+    "\n请输入本次新增处理数量："
+  );
+
+  logger.info(
+    {
+      keyword,
+      targetCount,
+      historicalCount: progressStore.processedCount,
+    },
+    "已确定本次任务目标"
+  );
+
+  stdout.write(
+    "\n========== 任务信息 ==========\n" +
+    `搜索关键词：${keyword}\n` +
+    `历史累计：${progressStore.processedCount}\n` +
+    `本次目标：${targetCount}\n` +
+    `预计累计：${progressStore.processedCount + targetCount}\n` +
+    "==============================\n"
+  );
+
+  // ==============================
+  // 搜索
+  // ==============================
+
+  // 10. 随机间隔逐字输入
   logger.info("开始输入搜索关键词");
 
   await xhsPage.typeSearchKeyword(
@@ -341,12 +605,12 @@ async function main(): Promise<void> {
     250
   );
 
-  // 10. 提交搜索
+  // 11. 提交搜索
   logger.info("准备提交搜索");
 
   await xhsPage.submitSearch();
 
-  // 11. 获取搜索结果页面信息
+  // 12. 获取搜索结果页面信息
   const searchPageInfo = await xhsPage.getPageInfo();
 
   logger.info(
@@ -354,16 +618,69 @@ async function main(): Promise<void> {
     "搜索结果页面加载完成"
   );
 
-  // 12. 动态批次处理笔记
-  await processNoteBatches(xhsPage, progressStore);
+  // ==============================
+  // 任务控制
+  // ==============================
 
-  // 13. 等待人工确认
-  await askQuestion(
-    "\n当前搜索结果中的笔记已经处理完成。\n" +
-    "请检查浏览器，确认后按 Enter 结束程序...\n"
+  // 13. 启动终端命令监听
+  const taskController = new TaskController();
+
+  taskController.start();
+
+  let summary: ProcessingSummary;
+
+  try {
+
+    // 14. 开始处理笔记
+    summary = await processNoteBatches(
+      xhsPage,
+      progressStore,
+      targetCount,
+      taskController
+    );
+
+  } finally {
+
+    // 15. 无论正常结束还是发生异常，都关闭终端监听
+    taskController.close();
+  }
+
+  // ==============================
+  // 任务结果
+  // ==============================
+
+  const endReasonMessages: Record<
+    ProcessingEndReason,
+    string
+  > = {
+    "target-reached": "已达到本次预设处理数量",
+    "user-stopped": "用户主动停止任务",
+    "search-exhausted": "搜索结果没有更多未处理笔记",
+  };
+
+  logger.info(
+    summary,
+    endReasonMessages[summary.endReason]
   );
 
-  logger.info("当前业务流程执行完成");
+  stdout.write(
+    "\n========== 本次任务结束 ==========\n" +
+    `搜索关键词：${keyword}\n` +
+    `计划处理：${summary.targetCount}\n` +
+    `本次新增：${summary.processedThisRun}\n` +
+    `关键词累计：${summary.totalProcessedForKeyword}\n` +
+    `结束原因：${endReasonMessages[summary.endReason]}\n` +
+    "==================================\n"
+  );
+
+  // 16. 等待人工确认
+  await askQuestion(
+    "\n请检查浏览器及任务结果，确认后按 Enter 结束程序...\n"
+  );
+
+  logger.info(
+    "当前业务流程执行完成"
+  );
 
   // main() 结束时，await using 自动释放浏览器
 }
@@ -373,12 +690,16 @@ async function main(): Promise<void> {
 // ==============================
 
 main().catch((error: unknown) => {
+
   if (error instanceof Error) {
+
     logger.error(
       { err: error },
       "程序运行失败"
     );
+
   } else {
+
     logger.error(
       { thrownValue: String(error) },
       "程序运行失败"

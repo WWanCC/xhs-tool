@@ -3,8 +3,9 @@
     {
       "name": "Default",
       "files": [
-        "src/pages/XhsPage.ts",
         ".vscode/changelists.json",
+        "src/services/NoteProgressStore.ts",
+        "src/services/TaskController.ts",
         "src/main.ts"
       ]
     }
