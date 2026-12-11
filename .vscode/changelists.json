@@ -3,10 +3,9 @@
     {
       "name": "Default",
       "files": [
+        "src/pages/XhsPage.ts",
         ".vscode/changelists.json",
-        "src/services/NoteProgressStore.ts",
-        "src/main.ts",
-        "\"Playwright-\\350\\277\\233\\351\\230\\266\\344\\274\\230\\345\\214\\226\\350\\256\\260\\345\\275\\225.txt\""
+        "src/main.ts"
       ]
     }
   ],

@@ -111,9 +111,9 @@ async function processNoteBatches(
     // 每次循环重新读取当前 DOM 中的笔记 ID
     const currentNoteIds = await xhsPage.getNoteIds();
 
-    // 找到第一篇尚未处理的笔记
-    const nextIndex = currentNoteIds.findIndex(
-      (noteId) =>
+    // 找到第一篇尚未处理的笔记 ID
+    const nextNoteId = currentNoteIds.find(
+      (noteId): noteId is string =>
         noteId !== null &&
         !processedNoteIds.has(noteId)
     );
@@ -122,43 +122,49 @@ async function processNoteBatches(
     // 当前 DOM 存在未处理笔记
     // ==============================
 
-    if (nextIndex !== -1) {
+    if (nextNoteId !== undefined) {
 
       logger.info(
         {
           batchNumber,
-          index: nextIndex,
+          noteId: nextNoteId,
           noteNumber: totalProcessed + 1,
           domCount: currentNoteIds.length,
           totalProcessed,
           restoredProcessedCount: processedNoteIds.size,
         },
-        "开始处理当前 DOM 中的下一篇笔记"
+        "开始根据笔记 ID 处理下一篇笔记"
       );
 
-      // 1. 打开指定索引的笔记
-      const openedNoteId = await xhsPage.openNoteByIndex(
-        nextIndex
+      // 1. 根据 ID 打开笔记
+      const openedNoteId = await xhsPage.openNoteById(
+        nextNoteId
       );
 
-      // 2. 笔记详情随机停留
+      // 2. 再次确认打开的 ID 正确
+      if (openedNoteId !== nextNoteId) {
+        throw new Error(
+          `目标笔记 ID 不匹配：预期 ${nextNoteId}，实际 ${openedNoteId}`
+        );
+      }
+
+      // 3. 笔记详情随机停留
       await xhsPage.waitRandomDuration(
         minDwellTime,
         maxDwellTime
       );
 
-      // 3. 关闭当前笔记
+      // 4. 关闭当前笔记
       await xhsPage.closeNoteDetail();
 
-      // 4. 只有详情成功关闭后，才写入持久化记录。
+      // 5. 只有详情成功关闭后，才写入持久化记录
       const wasRecorded = await progressStore.markProcessed(
         openedNoteId
       );
 
       if (!wasRecorded) {
         throw new Error(
-          `实际打开的笔记 ID 已存在于持久化记录中：${openedNoteId}。` +
-          "可能是动态 DOM 在读取索引和点击之间发生了变化；为避免错误计数，已停止遍历。"
+          `实际打开的笔记 ID 已存在于持久化记录中：${openedNoteId}`
         );
       }
 
@@ -168,7 +174,6 @@ async function processNoteBatches(
       logger.info(
         {
           batchNumber,
-          index: nextIndex,
           processedInCurrentBatch,
           processedThisRun: totalProcessed,
           processedNoteId: openedNoteId,

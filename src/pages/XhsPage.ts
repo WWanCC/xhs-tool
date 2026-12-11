@@ -33,6 +33,35 @@ export class XhsPage {
     );
   }
 
+  // 根据笔记 ID 定位封面链接
+  private getNoteCoverLinkById(noteId: string): Locator {
+    // 转义 CSS 属性选择器中的特殊字符
+    const escapedNoteId = Array.from(
+      noteId,
+      (character) => {
+        if (character === "\0") {
+          return "\uFFFD";
+        }
+
+        if (/^[a-zA-Z0-9_-]$/.test(character)) {
+          return character;
+        }
+
+        return `\\${character.codePointAt(0)!.toString(16)} `;
+      }
+    ).join("");
+
+    const href = `/search_result/${escapedNoteId}`;
+
+    // 兼容无参数、查询参数、hash 和尾部斜杠
+    return this.page.locator([
+      `a.cover[href="${href}"]`,
+      `a.cover[href^="${href}?"]`,
+      `a.cover[href^="${href}#"]`,
+      `a.cover[href^="${href}/"]`,
+    ].join(", "));
+  }
+
   // 从 href 中提取笔记 ID
   private extractNoteId(
     href: string | null
@@ -472,97 +501,98 @@ export class XhsPage {
     );
   }
 
-  // 根据索引打开指定笔记
-  // 返回笔记 ID，而不是完整 href
-  async openNoteByIndex(
-    index: number
+  // 根据笔记 ID 打开指定笔记
+  // 不再依赖 DOM 索引
+  async openNoteById(
+    noteId: string
   ): Promise<string> {
+    const targetNoteId = noteId.trim();
+
     this.logger.info(
-      { index },
-      "开始打开指定索引的笔记"
+      { noteId: targetNoteId },
+      "开始根据笔记 ID 定位目标笔记"
     );
 
-    // 1. 检查索引是否合法
-    if (
-      !Number.isInteger(index) ||
-      index < 0
-    ) {
+    // 1. 检查笔记 ID
+    if (!targetNoteId) {
       throw new Error(
-        `笔记索引不合法：${index}`
+        "笔记 ID 不能为空"
       );
     }
 
-    // 2. 定位所有笔记封面
-    const coverLinks = this.getNoteCoverLinks();
+    // 2. 根据 ID 创建 Locator
+    const noteCoverLinks =
+      this.getNoteCoverLinkById(targetNoteId);
 
-    // 3. 获取当前笔记数量
-    const count = await coverLinks.count();
+    // 3. 检查目标笔记是否存在
+    const count = await noteCoverLinks.count();
 
     if (count === 0) {
       throw new Error(
-        "当前页面没有找到笔记"
+        `当前 DOM 中没有找到笔记 ID：${targetNoteId}`
       );
     }
 
-    // 4. 检查索引是否越界
-    if (index >= count) {
-      throw new Error(
-        `笔记索引越界，当前数量：${count}，请求索引：${index}`
+    // 同一 ID 如果存在多个链接，它们仍然指向同一篇笔记
+    if (count > 1) {
+      this.logger.warn(
+        {
+          noteId: targetNoteId,
+          matchingCount: count,
+        },
+        "发现多个相同 ID 的笔记链接，将使用第一个"
       );
     }
 
-    // 5. 获取指定索引的笔记
-    const noteCover = coverLinks.nth(index);
+    const noteCover = noteCoverLinks.first();
 
-    // 6. 等待笔记封面可见
+    // 4. 等待目标封面可见
     await noteCover.waitFor({
       state: "visible",
       timeout: 15000,
     });
 
-    // 7. 获取笔记详情链接
+    // 5. 获取实际 href
     const noteHref = await noteCover.getAttribute("href");
 
     if (!noteHref) {
       throw new Error(
-        `第 ${index + 1} 篇笔记没有详情链接`
+        `笔记 ${targetNoteId} 没有详情链接`
       );
     }
 
-    // 8. 解析笔记链接
+    // 6. 再次验证实际链接对应的 ID
+    const actualNoteId = this.extractNoteId(noteHref);
+
+    if (actualNoteId !== targetNoteId) {
+      throw new Error(
+        `笔记 ID 不匹配，预期：${targetNoteId}，实际：${actualNoteId}`
+      );
+    }
+
     const noteUrl = new URL(
       noteHref,
       this.page.url()
     );
 
-    // 9. 提取笔记 ID
-    const noteId = this.extractNoteId(noteHref);
-
-    if (!noteId) {
-      throw new Error(
-        `无法提取第 ${index + 1} 篇笔记的 ID`
-      );
-    }
-
-    // 10. 允许两种详情页路径
+    // 7. 允许两种详情页路径
     const expectedPaths = new Set([
-      `/search_result/${noteId}`,
-      `/explore/${noteId}`,
+      `/search_result/${targetNoteId}`,
+      `/explore/${targetNoteId}`,
     ]);
 
     this.logger.info(
       {
-        index,
-        noteNumber: index + 1,
+        noteId: targetNoteId,
         noteHref,
-        noteId,
         noteUrl: noteUrl.href,
+        matchingCount: count,
         expectedPaths: [...expectedPaths],
       },
-      "已获取目标笔记信息"
+      "已确认目标笔记链接"
     );
 
-    // 11. 确认上一条笔记详情已经关闭
+    // 8. 确认上一条笔记详情已经关闭
     const detailMask = this.page.locator(
       ".note-detail-mask"
     );
@@ -572,7 +602,7 @@ export class XhsPage {
       timeout: 10000,
     });
 
-    // 12. 创建 URL 等待任务
+    // 9. 创建 URL 等待任务
     const navigationPromise = this.page.waitForURL(
       (url) => expectedPaths.has(url.pathname),
       {
@@ -581,32 +611,40 @@ export class XhsPage {
       }
     );
 
-    // 13. 点击封面，同时等待 URL 变化
+    // 10. 点击 ID 对应的 Locator
     await Promise.all([
       navigationPromise,
       noteCover.click(),
     ]);
 
-    // 14. 等待笔记详情弹层出现
+    // 11. 等待详情弹层出现
     await detailMask.waitFor({
       state: "visible",
       timeout: 15000,
     });
 
-    // 15. 获取笔记详情页面信息
+    // 12. 验证最终打开的笔记 ID
     const pageInfo = await this.getPageInfo();
+
+    const openedNoteId = this.extractNoteId(
+      pageInfo.url
+    );
+
+    if (openedNoteId !== targetNoteId) {
+      throw new Error(
+        `打开的笔记 ID 不匹配，预期：${targetNoteId}，实际：${openedNoteId}`
+      );
+    }
 
     this.logger.info(
       {
-        index,
-        noteNumber: index + 1,
-        noteId,
+        noteId: openedNoteId,
         ...pageInfo,
       },
-      "指定笔记打开成功"
+      "指定 ID 的笔记打开成功"
     );
 
-    return noteId;
+    return openedNoteId;
   }
 
   // ==============================
