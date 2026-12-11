@@ -43,6 +43,215 @@ async function askKeyword(): Promise<string> {
 }
 
 // ==============================
+// 动态批次处理
+// ==============================
+
+async function processNoteBatches(
+  xhsPage: XhsPage
+): Promise<void> {
+
+  // 1. 获取首批笔记数量
+  const initialNoteCount = await xhsPage.getNoteCount();
+
+  logger.info(
+    { initialNoteCount },
+    "首批 DOM 中找到的笔记数量"
+  );
+
+  // 2. 使用笔记 ID 作为唯一标识
+  // 不再使用完整 href，避免 URL 参数变化造成重复处理
+  const processedNoteIds = new Set<string>();
+
+  // ==============================
+  // 处理参数
+  // ==============================
+
+  // 随机滚动距离
+  const minScrollDistance = 600;
+  const maxScrollDistance = 1000;
+
+  // 新笔记等待时间
+  const newNotesWaitTimeout = 8000;
+
+  // 连续没有发现新笔记的最大次数
+  const maxConsecutiveEmptyScrolls = 3;
+
+  // 笔记详情随机停留时间
+  const minDwellTime = 2000;
+  const maxDwellTime = 5000;
+
+  // ==============================
+  // 统计信息
+  // ==============================
+
+  let totalProcessed = 0;
+  let batchNumber = 1;
+  let consecutiveEmptyScrolls = 0;
+  let processedInCurrentBatch = 0;
+
+  // ==============================
+  // 开始动态批次循环
+  // ==============================
+
+  while (
+    consecutiveEmptyScrolls < maxConsecutiveEmptyScrolls
+  ) {
+
+    // 每次循环重新读取当前 DOM 中的笔记 ID
+    const currentNoteIds = await xhsPage.getNoteIds();
+
+    // 找到第一篇尚未处理的笔记
+    const nextIndex = currentNoteIds.findIndex(
+      (noteId) =>
+        noteId !== null &&
+        !processedNoteIds.has(noteId)
+    );
+
+    // ==============================
+    // 当前 DOM 存在未处理笔记
+    // ==============================
+
+    if (nextIndex !== -1) {
+
+      logger.info(
+        {
+          batchNumber,
+          index: nextIndex,
+          noteNumber: totalProcessed + 1,
+          domCount: currentNoteIds.length,
+          totalProcessed,
+        },
+        "开始处理当前 DOM 中的下一篇笔记"
+      );
+
+      // 1. 打开指定索引的笔记
+      // 返回值现在是 noteId，而不是完整 href
+      const openedNoteId = await xhsPage.openNoteByIndex(
+        nextIndex
+      );
+
+      // 2. 笔记详情随机停留
+      await xhsPage.waitRandomDuration(
+        minDwellTime,
+        maxDwellTime
+      );
+
+      // 3. 关闭当前笔记
+      await xhsPage.closeNoteDetail();
+
+      // 4. 只有成功关闭后才标记为已处理
+      processedNoteIds.add(openedNoteId);
+
+      totalProcessed++;
+      processedInCurrentBatch++;
+
+      logger.info(
+        {
+          batchNumber,
+          index: nextIndex,
+          processedInCurrentBatch,
+          totalProcessed,
+          processedNoteId: openedNoteId,
+          uniqueProcessedCount: processedNoteIds.size,
+        },
+        "当前笔记处理完成"
+      );
+
+      // 继续读取当前 DOM
+      continue;
+    }
+
+    // ==============================
+    // 当前 DOM 没有未处理笔记
+    // ==============================
+
+    logger.info(
+      {
+        batchNumber,
+        processedInCurrentBatch,
+        totalProcessed,
+      },
+      "当前 DOM 批次处理完成"
+    );
+
+    // 5. 随机生成滚动距离
+    const scrollDistance =
+      Math.floor(
+        Math.random() *
+        (maxScrollDistance - minScrollDistance + 1)
+      ) + minScrollDistance;
+
+    logger.info(
+      {
+        scrollDistance,
+        batchNumber,
+      },
+      "准备滚动加载下一批笔记"
+    );
+
+    // 6. 执行向下滚动
+    await xhsPage.scrollDown(scrollDistance);
+
+    // 7. 等待新笔记出现
+    const hasNewNotes =
+      await xhsPage.waitForUnprocessedNotes(
+        [...processedNoteIds],
+        newNotesWaitTimeout
+      );
+
+    // ==============================
+    // 检测到新笔记
+    // ==============================
+
+    if (hasNewNotes) {
+
+      batchNumber++;
+      processedInCurrentBatch = 0;
+      consecutiveEmptyScrolls = 0;
+
+      logger.info(
+        {
+          batchNumber,
+          totalProcessed,
+        },
+        "检测到新笔记，开始下一批"
+      );
+
+    } else {
+
+      // ==============================
+      // 没有检测到新笔记
+      // ==============================
+
+      consecutiveEmptyScrolls++;
+
+      logger.warn(
+        {
+          consecutiveEmptyScrolls,
+          maxConsecutiveEmptyScrolls,
+          totalProcessed,
+        },
+        "滚动后暂未发现新笔记"
+      );
+    }
+  }
+
+  // ==============================
+  // 处理结束
+  // ==============================
+
+  logger.info(
+    {
+      totalProcessed,
+      batchNumber,
+      consecutiveEmptyScrolls,
+      uniqueProcessedNotes: processedNoteIds.size,
+    },
+    "连续多次滚动未发现新笔记，停止处理"
+  );
+}
+
+// ==============================
 // 主程序
 // ==============================
 
@@ -107,43 +316,12 @@ async function main(): Promise<void> {
     "搜索结果页面加载完成"
   );
 
-  // 11. 获取当前 DOM 中的笔记数量
-  const noteCount = await xhsPage.getNoteCount();
+  // 11. 动态批次处理笔记
+  await processNoteBatches(xhsPage);
 
-  logger.info(
-    { noteCount },
-    "当前搜索结果中的笔记数量"
-  );
-
-  // 12. 循环打开并关闭笔记
-  for (let index = 0; index < noteCount; index++) {
-    logger.info(
-      {
-        current: index + 1,
-        total: noteCount,
-        index,
-      },
-      "开始处理笔记"
-    );
-
-    // 打开指定索引的笔记
-    await xhsPage.openNoteByIndex(index);
-
-    // 关闭当前笔记
-    await xhsPage.closeNoteDetail();
-
-    logger.info(
-      {
-        current: index + 1,
-        total: noteCount,
-      },
-      "当前笔记处理完成"
-    );
-  }
-
-  // 13. 等待人工确认
+  // 12. 等待人工确认
   await askQuestion(
-    "\n当前搜索结果中的笔记已经全部处理完成。\n" +
+    "\n当前搜索结果中的笔记已经处理完成。\n" +
     "请检查浏览器，确认后按 Enter 结束程序...\n"
   );
 

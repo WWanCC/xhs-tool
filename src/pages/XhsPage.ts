@@ -5,6 +5,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { createLogger } from "../logger/index.js";
 
+// ==============================
+// 类型定义
+// ==============================
+
 // 小红书页面信息
 export interface XhsPageInfo {
   url: string;
@@ -29,13 +33,127 @@ export class XhsPage {
     );
   }
 
+  // 从 href 中提取笔记 ID
+  private extractNoteId(
+    href: string | null
+  ): string | null {
+    if (!href) {
+      return null;
+    }
+
+    try {
+      const noteUrl = new URL(
+        href,
+        this.page.url()
+      );
+
+      const pathSegments = noteUrl.pathname
+        .split("/")
+        .filter(Boolean);
+
+      return pathSegments[
+        pathSegments.length - 1
+      ] ?? null;
+
+    } catch {
+      return null;
+    }
+  }
+
+  // 判断当前是否已经回到搜索结果页
+  private isSearchResultsPage(): boolean {
+    try {
+      return new URL(this.page.url()).pathname ===
+        "/search_result_ai";
+    } catch {
+      return false;
+    }
+  }
+
+  // 等待返回搜索结果页面
+  private async waitForSearchResults(
+    timeout: number
+  ): Promise<boolean> {
+    try {
+      await this.page.waitForURL(
+        (url) => url.pathname === "/search_result_ai",
+        {
+          timeout,
+          waitUntil: "commit",
+        }
+      );
+
+      return true;
+
+    } catch (error: unknown) {
+      if (
+        error instanceof Error &&
+        error.name === "TimeoutError"
+      ) {
+        return false;
+      }
+
+      throw error;
+    }
+  }
+
+  // 记录笔记详情关闭结果
+  private async logDetailClosed(
+    method: string
+  ): Promise<void> {
+    this.logger.info(
+      {
+        method,
+        ...(await this.getPageInfo()),
+      },
+      "笔记详情关闭成功"
+    );
+  }
+
+  // 收集关闭失败时的 DOM 诊断信息
+  private async getCloseDiagnostics() {
+    return this.page.evaluate(() => {
+      const masks = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          ".note-detail-mask"
+        )
+      );
+
+      return {
+        url: window.location.href,
+        title: document.title,
+
+        maskCount: masks.length,
+
+        masks: masks.map((mask) => {
+          const style = window.getComputedStyle(mask);
+          const rect = mask.getBoundingClientRect();
+
+          return {
+            display: style.display,
+            visibility: style.visibility,
+            opacity: style.opacity,
+            pointerEvents: style.pointerEvents,
+            width: rect.width,
+            height: rect.height,
+          };
+        }),
+
+        bodyText: document.body.innerText.slice(0, 500),
+      };
+    });
+  }
+
   // ==============================
   // 页面基础操作
   // ==============================
 
   // 打开小红书
   async open(url: string): Promise<void> {
-    this.logger.info({ url }, "开始打开小红书");
+    this.logger.info(
+      { url },
+      "开始打开小红书"
+    );
 
     await this.page.goto(url, {
       waitUntil: "domcontentloaded",
@@ -104,7 +222,9 @@ export class XhsPage {
     );
 
     if (!isFocused) {
-      throw new Error("搜索框没有成功获得焦点");
+      throw new Error(
+        "搜索框没有成功获得焦点"
+      );
     }
   }
 
@@ -112,7 +232,7 @@ export class XhsPage {
   async typeSearchKeyword(
     keyword: string,
     minDelay = 80,
-    maxDelay = 250,
+    maxDelay = 250
   ): Promise<void> {
     this.logger.info(
       { keyword, minDelay, maxDelay },
@@ -121,7 +241,9 @@ export class XhsPage {
 
     // 1. 参数检查
     if (!keyword.trim()) {
-      throw new Error("搜索关键词不能为空");
+      throw new Error(
+        "搜索关键词不能为空"
+      );
     }
 
     if (
@@ -130,7 +252,9 @@ export class XhsPage {
       minDelay < 0 ||
       maxDelay < minDelay
     ) {
-      throw new Error("随机延迟范围不合法");
+      throw new Error(
+        "随机延迟范围不合法"
+      );
     }
 
     // 2. 点击搜索框
@@ -152,11 +276,13 @@ export class XhsPage {
 
     // 6. 逐字输入
     for (const [index, char] of chars.entries()) {
+
       // 输入当前字符
       await searchInput.pressSequentially(char);
 
       // 最后一个字符不需要等待
       if (index < chars.length - 1) {
+
         // 生成独立的随机等待时间
         const delay =
           Math.floor(
@@ -187,7 +313,7 @@ export class XhsPage {
         delays,
         delayCount: delays.length,
       },
-      "逐字输入搜索关键词成功",
+      "逐字输入搜索关键词成功"
     );
   }
 
@@ -210,7 +336,9 @@ export class XhsPage {
     const keyword = await searchInput.inputValue();
 
     if (!keyword.trim()) {
-      throw new Error("搜索关键词不能为空");
+      throw new Error(
+        "搜索关键词不能为空"
+      );
     }
 
     // 4. 创建 URL 等待任务
@@ -244,26 +372,29 @@ export class XhsPage {
   // ==============================
 
   // 获取当前 DOM 中的笔记数量
- 
-  // 获取当前 DOM 中的笔记数量
   async getNoteCount(): Promise<number> {
-    this.logger.info("开始获取当前笔记数量");
+    this.logger.info(
+      "开始获取当前笔记数量"
+    );
 
     // 1. 定位所有笔记封面
     const coverLinks = this.getNoteCoverLinks();
 
-    // 2. 先等待第一篇笔记真正出现
+    // 2. 等待第一篇笔记真正出现
     try {
       await coverLinks.first().waitFor({
         state: "visible",
         timeout: 15000,
       });
+
     } catch (error: unknown) {
 
       // 3. 等待失败时，收集 DOM 诊断信息
       const diagnostics = await this.page.evaluate(() => {
         const covers = Array.from(
-          document.querySelectorAll<HTMLAnchorElement>("a.cover")
+          document.querySelectorAll<HTMLAnchorElement>(
+            "a.cover"
+          )
         );
 
         const resultLinks = Array.from(
@@ -276,18 +407,14 @@ export class XhsPage {
           url: window.location.href,
           title: document.title,
 
-          // 所有 a.cover 数量
           coverCount: covers.length,
 
-          // 所有包含 search_result 的链接数量
           searchResultLinkCount: resultLinks.length,
 
-          // 当前使用的完整选择器匹配数量
           exactSelectorCount: document.querySelectorAll(
             'a.cover[href^="/search_result/"]'
           ).length,
 
-          // 抽取前五个匹配链接，检查实际 DOM
           sampleResultLinks: resultLinks
             .slice(0, 5)
             .map((link) => ({
@@ -297,7 +424,6 @@ export class XhsPage {
               height: link.getBoundingClientRect().height,
             })),
 
-          // 获取页面部分文本，辅助判断页面状态
           bodyText: document.body.innerText.slice(0, 500),
         };
       });
@@ -317,7 +443,9 @@ export class XhsPage {
     const count = await coverLinks.count();
 
     if (count === 0) {
-      throw new Error("等待结束后仍然没有找到笔记");
+      throw new Error(
+        "等待结束后仍然没有找到笔记"
+      );
     }
 
     // 5. 记录结果
@@ -329,9 +457,26 @@ export class XhsPage {
     return count;
   }
 
+  // 获取当前 DOM 中所有笔记的 ID
+  async getNoteIds(): Promise<Array<string | null>> {
+    const hrefs = await this.getNoteCoverLinks().evaluateAll(
+      (links) => {
+        return links.map(
+          (link) => link.getAttribute("href")
+        );
+      }
+    );
+
+    return hrefs.map(
+      (href) => this.extractNoteId(href)
+    );
+  }
 
   // 根据索引打开指定笔记
-  async openNoteByIndex(index: number): Promise<void> {
+  // 返回笔记 ID，而不是完整 href
+  async openNoteByIndex(
+    index: number
+  ): Promise<string> {
     this.logger.info(
       { index },
       "开始打开指定索引的笔记"
@@ -354,7 +499,9 @@ export class XhsPage {
     const count = await coverLinks.count();
 
     if (count === 0) {
-      throw new Error("当前页面没有找到笔记");
+      throw new Error(
+        "当前页面没有找到笔记"
+      );
     }
 
     // 4. 检查索引是否越界
@@ -388,14 +535,8 @@ export class XhsPage {
       this.page.url()
     );
 
-    // 提取笔记 ID
-    const pathSegments = noteUrl.pathname
-      .split("/")
-      .filter(Boolean);
-
-    const noteId = pathSegments[
-      pathSegments.length - 1
-    ];
+    // 9. 提取笔记 ID
+    const noteId = this.extractNoteId(noteHref);
 
     if (!noteId) {
       throw new Error(
@@ -403,7 +544,7 @@ export class XhsPage {
       );
     }
 
-    // 9. 允许两种详情页路径
+    // 10. 允许两种详情页路径
     const expectedPaths = new Set([
       `/search_result/${noteId}`,
       `/explore/${noteId}`,
@@ -415,12 +556,13 @@ export class XhsPage {
         noteNumber: index + 1,
         noteHref,
         noteId,
+        noteUrl: noteUrl.href,
         expectedPaths: [...expectedPaths],
       },
       "已获取目标笔记信息"
     );
 
-    // 10. 确认上一条笔记的详情已经关闭
+    // 11. 确认上一条笔记详情已经关闭
     const detailMask = this.page.locator(
       ".note-detail-mask"
     );
@@ -430,7 +572,7 @@ export class XhsPage {
       timeout: 10000,
     });
 
-    // 11. 创建 URL 等待任务
+    // 12. 创建 URL 等待任务
     const navigationPromise = this.page.waitForURL(
       (url) => expectedPaths.has(url.pathname),
       {
@@ -439,19 +581,19 @@ export class XhsPage {
       }
     );
 
-    // 12. 点击封面，同时等待 URL 变化
+    // 13. 点击封面，同时等待 URL 变化
     await Promise.all([
       navigationPromise,
       noteCover.click(),
     ]);
 
-    // 13. 等待笔记详情弹层出现
+    // 14. 等待笔记详情弹层出现
     await detailMask.waitFor({
       state: "visible",
       timeout: 15000,
     });
 
-    // 14. 获取笔记详情页面信息
+    // 15. 获取笔记详情页面信息
     const pageInfo = await this.getPageInfo();
 
     this.logger.info(
@@ -463,6 +605,191 @@ export class XhsPage {
       },
       "指定笔记打开成功"
     );
+
+    return noteId;
+  }
+
+  // ==============================
+  // 随机停留
+  // ==============================
+
+  // 笔记详情随机停留
+  async waitRandomDuration(
+    minDelay = 2000,
+    maxDelay = 5000
+  ): Promise<number> {
+
+    // 1. 参数检查
+    if (
+      !Number.isInteger(minDelay) ||
+      !Number.isInteger(maxDelay) ||
+      minDelay < 0 ||
+      maxDelay < minDelay
+    ) {
+      throw new Error(
+        "随机停留时间范围不合法"
+      );
+    }
+
+    // 2. 生成随机停留时间
+    const duration =
+      Math.floor(
+        Math.random() * (maxDelay - minDelay + 1)
+      ) + minDelay;
+
+    this.logger.info(
+      {
+        minDelay,
+        maxDelay,
+        duration,
+      },
+      "开始笔记详情随机停留"
+    );
+
+    // 3. 等待
+    await sleep(duration);
+
+    this.logger.info(
+      { duration },
+      "笔记详情随机停留完成"
+    );
+
+    return duration;
+  }
+
+  // ==============================
+  // 滚动加载
+  // ==============================
+
+  // 向下滚动指定距离
+  async scrollDown(
+    distance: number
+  ): Promise<void> {
+
+    // 1. 参数检查
+    if (
+      !Number.isFinite(distance) ||
+      distance <= 0
+    ) {
+      throw new Error(
+        `滚动距离不合法：${distance}`
+      );
+    }
+
+    this.logger.info(
+      { distance },
+      "开始向下滚动页面"
+    );
+
+    // 2. 执行鼠标滚轮操作
+    await this.page.mouse.wheel(
+      0,
+      distance
+    );
+
+    // 3. 等待页面响应滚动和加载
+    await sleep(800);
+
+    this.logger.info(
+      { distance },
+      "页面滚动完成"
+    );
+  }
+
+  // 等待尚未处理的新笔记出现
+  async waitForUnprocessedNotes(
+    processedNoteIds: string[],
+    timeout = 8000
+  ): Promise<boolean> {
+
+    this.logger.info(
+      {
+        processedCount: processedNoteIds.length,
+        timeout,
+      },
+      "开始等待新笔记加载"
+    );
+
+    try {
+      await this.page.waitForFunction(
+        (args: {
+          selector: string;
+          processedNoteIds: string[];
+        }) => {
+
+          const processed = new Set(
+            args.processedNoteIds
+          );
+
+          const links = Array.from(
+            document.querySelectorAll<HTMLAnchorElement>(
+              args.selector
+            )
+          );
+
+          return links.some((link) => {
+            const href = link.getAttribute("href");
+
+            if (!href) {
+              return false;
+            }
+
+            try {
+              const url = new URL(
+                href,
+                window.location.href
+              );
+
+              const segments = url.pathname
+                .split("/")
+                .filter(Boolean);
+
+              const noteId = segments[
+                segments.length - 1
+              ];
+
+              return (
+                noteId !== undefined &&
+                !processed.has(noteId)
+              );
+
+            } catch {
+              return false;
+            }
+          });
+        },
+        {
+          selector: 'a.cover[href^="/search_result/"]',
+          processedNoteIds,
+        },
+        {
+          timeout,
+          polling: 250,
+        }
+      );
+
+      this.logger.info(
+        "检测到新的未处理笔记"
+      );
+
+      return true;
+
+    } catch (error: unknown) {
+
+      if (
+        error instanceof Error &&
+        error.name === "TimeoutError"
+      ) {
+        this.logger.warn(
+          { timeout },
+          "等待新笔记超时"
+        );
+
+        return false;
+      }
+
+      throw error;
+    }
   }
 
   // ==============================
@@ -472,145 +799,253 @@ export class XhsPage {
   // 随机点击遮罩空白区域，关闭笔记详情
   async closeNoteDetail(): Promise<void> {
     this.logger.info(
-      "开始通过随机点击遮罩空白区域关闭笔记详情"
+      "开始关闭笔记详情"
     );
 
-    // 1. 定位遮罩层
     const detailMask = this.page.locator(
       ".note-detail-mask"
     );
 
-    // 2. 等待遮罩层可见
-    await detailMask.waitFor({
-      state: "visible",
-      timeout: 10000,
-    });
+    // ==============================
+    // 第一阶段：检查当前状态
+    // ==============================
 
-    // 3. 获取遮罩层的位置和尺寸
+    const isVisible = await detailMask.isVisible();
+
+    // 遮罩已经不可见
+    if (!isVisible) {
+
+      // 情况 1：已经返回搜索结果页
+      if (this.isSearchResultsPage()) {
+        this.logger.warn(
+          "详情弹层已经关闭，无需重复操作"
+        );
+
+        await this.logDetailClosed(
+          "已经关闭，无需操作"
+        );
+
+        return;
+      }
+
+      // 情况 2：仍然处于详情页，尝试 Escape
+      this.logger.warn(
+        {
+          url: this.page.url(),
+          maskCount: await detailMask.count(),
+        },
+        "详情页遮罩不可见，尝试 Escape"
+      );
+
+      await this.page.keyboard.press("Escape");
+
+      const returnedToSearch =
+        await this.waitForSearchResults(3000);
+
+      if (returnedToSearch) {
+        await this.logDetailClosed(
+          "Escape（遮罩原本不可见）"
+        );
+
+        return;
+      }
+
+      // Escape 失败，输出诊断信息
+      const diagnostics =
+        await this.getCloseDiagnostics();
+
+      this.logger.error(
+        { diagnostics },
+        "详情页遮罩不可见，Escape 也未能关闭详情"
+      );
+
+      throw new Error(
+        "笔记详情无法关闭，请检查 DOM 诊断日志"
+      );
+    }
+
+    // ==============================
+    // 第二阶段：获取遮罩位置
+    // ==============================
+
     const box = await detailMask.boundingBox();
 
     if (!box) {
-      throw new Error(
-        "无法获取遮罩层的位置和尺寸"
-      );
-    }
-
-    // 4. 获取浏览器可视区域尺寸
-    const viewport = await this.page.evaluate(() => {
-      return {
-        width: window.innerWidth,
-        height: window.innerHeight,
-      };
-    });
-
-    // 5. 限制随机坐标在可视区域内
-    // 留出 2px 边缘，避免点击元素边界
-    const minX = Math.max(
-      0,
-      Math.ceil(box.x + 2)
-    );
-
-    const maxX = Math.min(
-      viewport.width - 1,
-      Math.floor(box.x + box.width - 2)
-    );
-
-    const minY = Math.max(
-      0,
-      Math.ceil(box.y + 2)
-    );
-
-    const maxY = Math.min(
-      viewport.height - 1,
-      Math.floor(box.y + box.height - 2)
-    );
-
-    if (minX > maxX || minY > maxY) {
-      throw new Error(
-        "遮罩层没有有效的可点击坐标范围"
-      );
-    }
-
-    this.logger.info(
-      {
-        box,
-        viewport,
-        minX,
-        maxX,
-        minY,
-        maxY,
-      },
-      "遮罩层可点击范围"
-    );
-
-    // 6. 设置最大坐标查找次数
-    const maxAttempts = 100;
-
-    // 7. 随机寻找有效坐标
-    for (
-      let attempt = 1;
-      attempt <= maxAttempts;
-      attempt++
-    ) {
-      // 生成随机整数坐标
-      const x =
-        Math.floor(
-          Math.random() * (maxX - minX + 1)
-        ) + minX;
-
-      const y =
-        Math.floor(
-          Math.random() * (maxY - minY + 1)
-        ) + minY;
-
-      // 8. 判断坐标实际命中的 DOM 元素
-      const isMask = await detailMask.evaluate(
-        (element, position) => {
-          const target = document.elementFromPoint(
-            position.x,
-            position.y
-          );
-
-          return target === element;
-        },
-        { x, y }
+      this.logger.warn(
+        "无法获取遮罩位置，准备使用 Escape"
       );
 
-      // 9. 如果没有直接命中遮罩层，重新生成
-      if (!isMask) {
-        continue;
-      }
+    } else {
+
+      // 获取浏览器可视区域尺寸
+      const viewport = await this.page.evaluate(() => {
+        return {
+          width: window.innerWidth,
+          height: window.innerHeight,
+        };
+      });
+
+      // 留出 2px 边缘，避免点击元素边界
+      const minX = Math.max(
+        0,
+        Math.ceil(box.x + 2)
+      );
+
+      const maxX = Math.min(
+        viewport.width - 1,
+        Math.floor(box.x + box.width - 2)
+      );
+
+      const minY = Math.max(
+        0,
+        Math.ceil(box.y + 2)
+      );
+
+      const maxY = Math.min(
+        viewport.height - 1,
+        Math.floor(box.y + box.height - 2)
+      );
 
       this.logger.info(
         {
-          x,
-          y,
-          attempt,
+          box,
+          viewport,
+          minX,
+          maxX,
+          minY,
+          maxY,
         },
-        "找到有效的遮罩点击坐标"
+        "遮罩层可点击范围"
       );
 
-      // 10. 点击有效坐标
-      await this.page.mouse.click(x, y);
+      // ==============================
+      // 第三阶段：随机寻找有效坐标
+      // ==============================
 
-      // 11. 等待笔记详情消失
-      await detailMask.waitFor({
-        state: "hidden",
-        timeout: 10000,
-      });
+      const maxAttempts = 5;
 
-      // 12. 记录关闭后的页面信息
-      this.logger.info(
-        await this.getPageInfo(),
-        "笔记详情关闭成功"
+      let validClickCount = 0;
+
+      if (minX <= maxX && minY <= maxY) {
+
+        for (
+          let attempt = 1;
+          attempt <= maxAttempts;
+          attempt++
+        ) {
+
+          // 生成随机整数坐标
+          const x =
+            Math.floor(
+              Math.random() * (maxX - minX + 1)
+            ) + minX;
+
+          const y =
+            Math.floor(
+              Math.random() * (maxY - minY + 1)
+            ) + minY;
+
+          // 判断坐标是否直接命中遮罩层
+          const isMask = await detailMask.evaluate(
+            (element, position) => {
+              const target = document.elementFromPoint(
+                position.x,
+                position.y
+              );
+
+              return target === element;
+            },
+            { x, y }
+          );
+
+          // 没有直接命中遮罩层，重新生成坐标
+          if (!isMask) {
+            continue;
+          }
+
+          validClickCount++;
+
+          this.logger.info(
+            {
+              x,
+              y,
+              attempt,
+            },
+            "找到有效的遮罩点击坐标"
+          );
+
+          // 点击有效坐标
+          await this.page.mouse.click(x, y);
+
+          // 等待返回搜索结果页
+          const returnedToSearch =
+            await this.waitForSearchResults(3000);
+
+          if (returnedToSearch) {
+            await this.logDetailClosed(
+              "随机点击遮罩"
+            );
+
+            return;
+          }
+
+          // 如果遮罩已经消失，但 URL 没有变化，
+          // 不继续随机点击，转入备用关闭逻辑
+          if (!(await detailMask.isVisible())) {
+            break;
+          }
+
+          this.logger.warn(
+            {
+              x,
+              y,
+              attempt,
+            },
+            "遮罩点击后详情仍然存在"
+          );
+        }
+      }
+
+      this.logger.warn(
+        {
+          validClickCount,
+          maxAttempts,
+        },
+        "随机点击未能关闭弹层，尝试 Escape"
+      );
+    }
+
+    // ==============================
+    // 第四阶段：Escape 备用关闭
+    // ==============================
+
+    await this.page.keyboard.press("Escape");
+
+    const returnedToSearch =
+      await this.waitForSearchResults(3000);
+
+    if (returnedToSearch) {
+      await this.logDetailClosed(
+        "Escape"
       );
 
       return;
     }
 
-    // 13. 超过最大次数仍然没有找到有效坐标
+    // ==============================
+    // 第五阶段：最终诊断
+    // ==============================
+
+    const diagnostics =
+      await this.getCloseDiagnostics();
+
+    this.logger.error(
+      { diagnostics },
+      "随机点击和 Escape 均未能关闭笔记详情"
+    );
+
     throw new Error(
-      `随机查找 ${maxAttempts} 次，仍未找到有效的遮罩点击位置`
+      "笔记详情关闭失败，已尝试随机点击遮罩和 Escape"
     );
   }
 }
