@@ -4,8 +4,8 @@
       "name": "Default",
       "files": [
         "src/pages/XhsPage.ts",
-        "src/main.ts",
-        ".vscode/changelists.json"
+        ".vscode/changelists.json",
+        "src/main.ts"
       ]
     }
   ],

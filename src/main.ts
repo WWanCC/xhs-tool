@@ -1,126 +1,3 @@
-// import { appConfig } from "./config/appConfig.js";
-// import { BrowserManager } from "./browser/BrowserManager.js";
-// import { XhsPage } from "./pages/XhsPage.js";
-// import { createLogger } from "./logger/index.js";
-
-// import { createInterface } from "node:readline/promises";
-// import { stdin, stdout } from "node:process";
-
-// const logger = createLogger("main");
-
-// // 获取用户终端输入
-// async function askQuestion(message: string): Promise<string> {
-//   const rl = createInterface({
-//     input: stdin,
-//     output: stdout,
-//   });
-
-//   try {
-//     return await rl.question(message);
-//   } finally {
-//     rl.close();
-//   }
-// }
-
-// async function main(): Promise<void> {
-//   logger.info("程序开始运行");
-
-//   // 1. 创建浏览器管理器
-//   await using manager = new BrowserManager(appConfig.browser);
-
-//   // 2. 启动浏览器
-//   const { page } = await manager.start();
-
-//   // 3. 创建小红书页面对象
-//   const xhsPage = new XhsPage(page);
-
-//   // 4. 打开小红书
-//   await xhsPage.open(appConfig.baseUrl);
-
-//   // 5. 等待人工登录
-//   logger.info("等待用户完成登录");
-
-//   await askQuestion(
-//     "\n浏览器已经打开，请完成小红书登录。\n" +
-//     "确认已经登录后，回到终端按 Enter 继续执行程序...\n"
-//   );
-
-//   // 6. 获取登录后的页面信息
-//   const pageInfo = await xhsPage.getPageInfo();
-
-//   logger.info(
-//     pageInfo,
-//     "人工登录确认后的页面状态"
-//   );
-
-//   // 7. 获取用户输入的搜索关键词
-//   let keyword = "";
-
-//   while (!keyword) {
-//     keyword = (
-//       await askQuestion("\n请输入搜索关键词：")
-//     ).trim();
-
-//     if (!keyword) {
-//       logger.warn("搜索关键词不能为空，请重新输入");
-//     }
-//   }
-
-//   logger.info(
-//     { keyword },
-//     "已获取用户搜索关键词"
-//   );
-
-//   // 8. 随机间隔逐字输入
-//   logger.info("开始输入搜索关键词");
-
-//   await xhsPage.typeSearchKeyword(
-//     keyword,
-//     80,
-//     250
-//   );
-
-//   // 9. 提交搜索并等待 URL 变化
-//   logger.info("准备提交搜索");
-
-//   await xhsPage.submitSearch();
-
-//   // 10. 等待人工检查搜索结果
-//   await askQuestion(
-//     "\n搜索已经完成，请检查浏览器中的搜索结果。\n" +
-//     "确认后回到终端按 Enter 结束程序...\n"
-//   );
-
-//   // 11. 获取搜索结果页面信息
-//   const searchPageInfo = await xhsPage.getPageInfo();
-
-//   logger.info(
-//     searchPageInfo,
-//     "搜索结果页面状态"
-//   );
-
-//   logger.info("当前业务流程执行完成");
-
-//   // main() 结束时，await using 自动释放浏览器
-// }
-
-// // 程序入口
-// main().catch((error: unknown) => {
-//   if (error instanceof Error) {
-//     logger.error(
-//       { err: error },
-//       "程序运行失败"
-//     );
-//   } else {
-//     logger.error(
-//       { thrownValue: String(error) },
-//       "程序运行失败"
-//     );
-//   }
-
-//   process.exitCode = 1;
-// });
-
 
 import { appConfig } from "./config/appConfig.js";
 import { BrowserManager } from "./browser/BrowserManager.js";
@@ -207,33 +84,63 @@ async function openFirstNote(page: Page): Promise<void> {
     throw new Error("第一篇笔记没有详情链接");
   }
 
-  // 6. 获取目标页面路径
-  const targetPath = new URL(
-    noteHref,
-    page.url()
-  ).pathname;
+  // 6. 解析笔记链接
+  const noteUrl = new URL(noteHref, page.url());
+
+  // 提取笔记 ID
+  const pathSegments = noteUrl.pathname
+    .split("/")
+    .filter(Boolean);
+
+  const noteId = pathSegments[pathSegments.length - 1];
+
+  if (!noteId) {
+    throw new Error("无法从笔记链接中提取笔记 ID");
+  }
+
+  // 7. 允许两种详情页路径
+  const expectedPaths = new Set([
+    `/search_result/${noteId}`,
+    `/explore/${noteId}`,
+  ]);
 
   logger.info(
     {
       noteHref,
-      targetPath,
+      noteId,
+      expectedPaths: [...expectedPaths],
     },
-    "已获取第一篇笔记详情链接"
+    "已获取第一篇笔记信息"
   );
 
-  // 7. 点击封面并等待 URL 变化
-  await Promise.all([
-    page.waitForURL(
-      (url) => url.pathname === targetPath,
-      {
-        timeout: 15000,
-      }
-    ),
+  // 8. 定位笔记详情弹层
+  const detailMask = page.locator(
+    ".note-detail-mask"
+  );
 
+  // 9. 创建 URL 等待任务
+  // 注意：先创建 Promise，不要立即 await
+  const navigationPromise = page.waitForURL(
+    (url) => expectedPaths.has(url.pathname),
+    {
+      timeout: 15000,
+      waitUntil: "commit",
+    }
+  );
+
+  // 10. 点击封面，同时等待 URL 变化
+  await Promise.all([
+    navigationPromise,
     firstCover.click(),
   ]);
 
-  // 8. 获取笔记详情页面信息
+  // 11. 等待笔记详情弹层真正出现
+  await detailMask.waitFor({
+    state: "visible",
+    timeout: 15000,
+  });
+
+  // 12. 获取笔记详情页面信息
   const pageInfo = {
     url: page.url(),
     title: await page.title(),
@@ -242,9 +149,9 @@ async function openFirstNote(page: Page): Promise<void> {
   logger.info(
     {
       ...pageInfo,
-      noteHref,
+      noteId,
     },
-    "第一篇笔记详情页打开成功"
+    "第一篇笔记详情打开成功"
   );
 }
 
@@ -316,9 +223,18 @@ async function main(): Promise<void> {
   // 11. 点击第一篇笔记
   await openFirstNote(page);
 
-  // 12. 等待人工检查
+  // 12. 等待人工检查笔记详情
   await askQuestion(
-    "\n第一篇笔记已经打开，请检查浏览器。\n" +
+    "\n第一篇笔记已经打开，请检查浏览器中的悬浮详情。\n" +
+    "检查完成后回到终端按 Enter，程序将随机点击遮罩区域关闭笔记...\n"
+  );
+
+  // 13. 随机点击遮罩空白区域，关闭笔记
+  await xhsPage.closeNoteDetail();
+
+  // 14. 等待人工检查关闭结果
+  await askQuestion(
+    "\n笔记详情已经关闭，请检查搜索结果页面。\n" +
     "确认后回到终端按 Enter 结束程序...\n"
   );
 
