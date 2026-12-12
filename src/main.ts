@@ -248,7 +248,13 @@ async function processNoteBatches(
       }
 
       // ==============================
-      // 4. 随机停留
+      // 4. 点击评论输入框
+      // ==============================
+
+      await xhsPage.clickCommentInput();
+
+      // ==============================
+      // 5. 随机停留
       // ==============================
 
       await xhsPage.waitRandomDuration(
@@ -257,13 +263,13 @@ async function processNoteBatches(
       );
 
       // ==============================
-      // 5. 关闭笔记详情
+      // 6. 关闭笔记详情
       // ==============================
 
       await xhsPage.closeNoteDetail();
 
       // ==============================
-      // 6. 持久化
+      // 7. 持久化
       // ==============================
 
       const wasRecorded =
@@ -277,7 +283,7 @@ async function processNoteBatches(
       }
 
       // ==============================
-      // 7. 更新本次统计
+      // 8. 更新本次统计
       // ==============================
 
       totalProcessed++;
@@ -305,7 +311,7 @@ async function processNoteBatches(
       );
 
       // ==============================
-      // 8. 检查是否达到目标
+      // 9. 检查是否达到目标
       // ==============================
 
       if (totalProcessed >= targetCount) {
@@ -324,7 +330,7 @@ async function processNoteBatches(
       }
 
       // ==============================
-      // 9. 检查暂停 / 停止
+      // 10. 检查暂停 / 停止
       // ==============================
 
       if (!(await taskController.checkpoint())) {
@@ -353,7 +359,7 @@ async function processNoteBatches(
     );
 
     // ==============================
-    // 10. 检查搜索结果是否耗尽
+    // 11. 检查搜索结果是否耗尽
     // ==============================
 
     if (
@@ -375,7 +381,7 @@ async function processNoteBatches(
     }
 
     // ==============================
-    // 11. 检查暂停 / 停止
+    // 12. 检查暂停 / 停止
     // ==============================
 
     if (!(await taskController.checkpoint())) {
@@ -386,7 +392,7 @@ async function processNoteBatches(
     }
 
     // ==============================
-    // 12. 随机生成滚动距离
+    // 13. 随机生成滚动距离
     // ==============================
 
     const scrollDistance =
@@ -404,7 +410,7 @@ async function processNoteBatches(
     );
 
     // ==============================
-    // 13. 执行滚动
+    // 14. 执行滚动
     // ==============================
 
     await xhsPage.scrollDown(scrollDistance);
@@ -418,7 +424,7 @@ async function processNoteBatches(
     }
 
     // ==============================
-    // 14. 等待新笔记出现
+    // 15. 等待新笔记出现
     // ==============================
 
     const hasNewNotes =
@@ -436,7 +442,7 @@ async function processNoteBatches(
     }
 
     // ==============================
-    // 15. 判断是否发现新笔记
+    // 16. 判断是否发现新笔记
     // ==============================
 
     if (hasNewNotes) {

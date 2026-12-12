@@ -648,6 +648,318 @@ export class XhsPage {
   }
 
   // ==============================
+  // 评论输入框操作
+  // ==============================
+
+  // 点击评论输入框并验证焦点
+  async clickCommentInput(): Promise<void> {
+    this.logger.info("开始点击评论输入框");
+
+    // 1. 定位真正的可编辑区域
+    const commentInput = this.page.locator("#content-textarea");
+
+    await commentInput.waitFor({
+      state: "visible",
+      timeout: 10000,
+    });
+
+    // 2. 检查编辑区域是否唯一
+    const inputCount = await commentInput.count();
+
+    this.logger.info(
+      { inputCount },
+      "评论编辑区域定位结果"
+    );
+
+    if (inputCount !== 1) {
+      throw new Error(
+        `评论编辑区域数量异常，预期 1 个，实际 ${inputCount}`
+      );
+    }
+
+    // 3. 检查编辑区域是否允许输入
+    const isEditable = await commentInput.isEditable();
+
+    if (!isEditable) {
+      throw new Error("评论编辑区域当前不可编辑");
+    }
+
+    // 4. 评论区可能处于两种未激活状态：
+    //    A. 显示“说点什么...”占位文字。
+    //    B. 显示“评论”入口，真正的编辑器被该入口覆盖。
+    const inactiveCommentArea = this.page.locator(
+      ".not-active.inner-when-not-active"
+    );
+
+    const commentPlaceholder = inactiveCommentArea
+      .locator("span")
+      .filter({ hasText: "说点什么..." });
+
+    const collapsedCommentTrigger = inactiveCommentArea
+      .locator("span")
+      .filter({ hasText: /^评论$/ });
+
+    let placeholderCount = await commentPlaceholder.count();
+    const collapsedTriggerCount = await collapsedCommentTrigger.count();
+
+    this.logger.info(
+      {
+        placeholderCount,
+        collapsedTriggerCount,
+      },
+      "评论区入口定位结果"
+    );
+
+    if (placeholderCount > 1 || collapsedTriggerCount > 1) {
+      throw new Error(
+        `评论区入口不唯一：占位文字 ${placeholderCount} 个，收起入口 ${collapsedTriggerCount} 个`
+      );
+    }
+
+    // 5. 通过浏览器真实焦点状态验证。
+    const waitForCommentInputFocus = async (
+      timeout = 1500
+    ): Promise<boolean> => {
+      try {
+        await this.page.waitForFunction(
+          (selector: string) => {
+            const editor = document.querySelector<HTMLElement>(selector);
+
+            if (!editor || !editor.isConnected) {
+              return false;
+            }
+
+            const activeElement = document.activeElement;
+
+            if (!activeElement) {
+              return false;
+            }
+
+            const focusInsideEditor =
+              activeElement === editor ||
+              editor.contains(activeElement);
+
+            const focusOnEditingHost =
+              activeElement instanceof HTMLElement &&
+              activeElement.isContentEditable &&
+              activeElement.contains(editor);
+
+            return focusInsideEditor || focusOnEditingHost;
+          },
+          "#content-textarea",
+          {
+            timeout,
+            polling: 100,
+          }
+        );
+
+        return true;
+      } catch (error: unknown) {
+        if (
+          error instanceof Error &&
+          error.name === "TimeoutError"
+        ) {
+          return false;
+        }
+
+        throw error;
+      }
+    };
+
+    // 6. 检测编辑器中心点实际命中的 DOM 元素。
+    const getPointerDiagnostics = async () => {
+      return commentInput.evaluate((element) => {
+        const editor = element as HTMLElement;
+        const rect = editor.getBoundingClientRect();
+
+        const x = rect.left + rect.width / 2;
+        const y = rect.top + rect.height / 2;
+        const hitElement = document.elementFromPoint(
+          x,
+          y
+        ) as HTMLElement | null;
+
+        const inactiveArea = hitElement?.closest(
+          ".not-active.inner-when-not-active"
+        ) as HTMLElement | null;
+
+        return {
+          editorRect: {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+          },
+          hitElement: hitElement
+            ? {
+                tagName: hitElement.tagName,
+                id: hitElement.id,
+                className:
+                  typeof hitElement.className === "string"
+                    ? hitElement.className
+                    : "",
+                text: hitElement.innerText?.slice(0, 80) ?? "",
+              }
+            : null,
+          hitBelongsToEditor: Boolean(
+            hitElement &&
+            (hitElement === editor || editor.contains(hitElement))
+          ),
+          hitWithinInactiveCommentArea: Boolean(inactiveArea),
+          inactiveAreaText: inactiveArea?.innerText?.slice(0, 100) ?? "",
+        };
+      });
+    };
+
+    // 7. 如果编辑器已经获得焦点，不再重复点击。
+    let isFocused = await waitForCommentInputFocus(300);
+
+    // 8. 根据实际存在的入口执行点击。
+    if (!isFocused && placeholderCount === 1) {
+      await commentPlaceholder.waitFor({
+        state: "visible",
+        timeout: 5000,
+      });
+
+      await commentPlaceholder.click({
+        timeout: 5000,
+      });
+
+      this.logger.info("已点击“说点什么...”占位文字");
+
+      isFocused = await waitForCommentInputFocus();
+    } else if (!isFocused && collapsedTriggerCount === 1) {
+      // 本次日志明确显示：
+      // #content-textarea 被 .not-active.inner-when-not-active
+      // 内部的 <span>评论</span> 拦截。
+      // 因此先点击真正拦截鼠标的“评论”入口，激活评论区。
+      await collapsedCommentTrigger.waitFor({
+        state: "visible",
+        timeout: 5000,
+      });
+
+      await collapsedCommentTrigger.click({
+        timeout: 5000,
+      });
+
+      this.logger.info(
+        "已点击收起状态的“评论”入口，等待评论编辑区激活"
+      );
+
+      // 页面可能先切换出“说点什么...”占位文字，再允许输入。
+      try {
+        await commentPlaceholder.waitFor({
+          state: "visible",
+          timeout: 2000,
+        });
+      } catch {
+        // 如果没有出现占位文字，继续读取焦点和命中状态诊断。
+      }
+
+      isFocused = await waitForCommentInputFocus(1500);
+
+      if (!isFocused) {
+        placeholderCount = await commentPlaceholder.count();
+
+        if (
+          placeholderCount === 1 &&
+          await commentPlaceholder.isVisible()
+        ) {
+          await commentPlaceholder.click({
+            timeout: 5000,
+          });
+
+          this.logger.info(
+            "评论区激活后，继续点击新出现的占位文字"
+          );
+
+          isFocused = await waitForCommentInputFocus();
+        }
+      }
+    }
+
+    // 9. 重新检测鼠标实际命中位置。
+    let pointerDiagnostics = await getPointerDiagnostics();
+
+    this.logger.info(
+      { pointerDiagnostics },
+      "评论编辑器鼠标命中检测"
+    );
+
+    // 10. 只有当鼠标命中编辑器本身时，才尝试点击编辑器。
+    //     如果覆盖层仍然存在，不再重复点击被覆盖的元素。
+    if (!isFocused && pointerDiagnostics.hitBelongsToEditor) {
+      await commentInput.click({
+        timeout: 5000,
+      });
+
+      isFocused = await waitForCommentInputFocus();
+      pointerDiagnostics = await getPointerDiagnostics();
+    }
+
+    // 11. 记录最终焦点状态及鼠标命中信息。
+    const focusDiagnostics = await commentInput.evaluate((element) => {
+      const editor = element as HTMLElement;
+      const activeElement = document.activeElement as HTMLElement | null;
+
+      return {
+        editor: {
+          tagName: editor.tagName,
+          id: editor.id,
+          contentEditable: editor.getAttribute("contenteditable"),
+          isConnected: editor.isConnected,
+        },
+        activeElement: activeElement
+          ? {
+              tagName: activeElement.tagName,
+              id: activeElement.id,
+              className:
+                typeof activeElement.className === "string"
+                  ? activeElement.className
+                  : "",
+              contentEditable: activeElement.getAttribute("contenteditable"),
+              isContentEditable: activeElement.isContentEditable,
+            }
+          : null,
+        editorContainsActiveElement: Boolean(
+          activeElement && editor.contains(activeElement)
+        ),
+        activeElementContainsEditor: Boolean(
+          activeElement && activeElement.contains(editor)
+        ),
+      };
+    });
+
+    this.logger.info(
+      {
+        isEditable,
+        placeholderCount,
+        collapsedTriggerCount,
+        isFocused,
+        focusDiagnostics,
+        pointerDiagnostics,
+      },
+      "评论输入框最终验证结果"
+    );
+
+    if (!isFocused) {
+      this.logger.error(
+        {
+          focusDiagnostics,
+          pointerDiagnostics,
+        },
+        "评论输入框未能获得焦点"
+      );
+
+      throw new Error(
+        "评论输入框未能获得焦点。请检查评论区入口及鼠标命中诊断日志。"
+      );
+    }
+
+    this.logger.info("评论输入框点击成功");
+  }
+
+  // ==============================
   // 随机停留
   // ==============================
 
@@ -836,13 +1148,15 @@ export class XhsPage {
 
   // 随机点击遮罩空白区域，关闭笔记详情
   async closeNoteDetail(): Promise<void> {
-    this.logger.info(
-      "开始关闭笔记详情"
-    );
+    this.logger.info("开始关闭笔记详情");
 
     const detailMask = this.page.locator(
       ".note-detail-mask"
     );
+
+    // 最多生成 100 组随机坐标
+    const maxRandomAttempts = 100;
+    let validClickCount = 0;
 
     // ==============================
     // 第一阶段：检查当前状态
@@ -850,206 +1164,255 @@ export class XhsPage {
 
     const isVisible = await detailMask.isVisible();
 
-    // 遮罩已经不可见
-    if (!isVisible) {
+    // 如果弹层已经关闭，并且已经回到搜索结果页，无需重复操作
+    if (!isVisible && this.isSearchResultsPage()) {
+      this.logger.warn(
+        "详情弹层已经关闭，无需重复操作"
+      );
 
-      // 情况 1：已经返回搜索结果页
-      if (this.isSearchResultsPage()) {
+      await this.logDetailClosed(
+        "已经关闭，无需操作"
+      );
+
+      return;
+    }
+
+    // ==============================
+    // 第二阶段：随机点击遮罩
+    // ==============================
+
+    if (isVisible) {
+      const box = await detailMask.boundingBox();
+
+      if (!box) {
         this.logger.warn(
-          "详情弹层已经关闭，无需重复操作"
+          "无法获取遮罩位置，跳过随机点击，准备尝试关闭按钮"
+        );
+      } else {
+        // 获取浏览器可视区域尺寸
+        const viewport = await this.page.evaluate(() => {
+          return {
+            width: window.innerWidth,
+            height: window.innerHeight,
+          };
+        });
+
+        // 留出 2px 边缘，避免点击遮罩边界
+        const minX = Math.max(
+          0,
+          Math.ceil(box.x + 2)
         );
 
-        await this.logDetailClosed(
-          "已经关闭，无需操作"
+        const maxX = Math.min(
+          viewport.width - 1,
+          Math.floor(box.x + box.width - 2)
         );
 
-        return;
+        const minY = Math.max(
+          0,
+          Math.ceil(box.y + 2)
+        );
+
+        const maxY = Math.min(
+          viewport.height - 1,
+          Math.floor(box.y + box.height - 2)
+        );
+
+        this.logger.info(
+          {
+            box,
+            viewport,
+            minX,
+            maxX,
+            minY,
+            maxY,
+            maxRandomAttempts,
+          },
+          "遮罩层随机点击范围"
+        );
+
+        if (minX <= maxX && minY <= maxY) {
+          for (
+            let attempt = 1;
+            attempt <= maxRandomAttempts;
+            attempt++
+          ) {
+            // 如果弹层已经关闭，不再继续生成坐标
+            if (!(await detailMask.isVisible())) {
+              break;
+            }
+
+            // 生成随机整数坐标
+            const x =
+              Math.floor(
+                Math.random() * (maxX - minX + 1)
+              ) + minX;
+
+            const y =
+              Math.floor(
+                Math.random() * (maxY - minY + 1)
+              ) + minY;
+
+            // 只接受直接命中遮罩本身的坐标。
+            // 如果命中笔记主体、叉号按钮或其他子元素，则重新生成坐标。
+            const isBackdrop = await detailMask.evaluate(
+              (element, position) => {
+                const target = document.elementFromPoint(
+                  position.x,
+                  position.y
+                );
+
+                return target === element;
+              },
+              { x, y }
+            );
+
+            // 没有命中遮罩空白区域，重新生成坐标
+            if (!isBackdrop) {
+              continue;
+            }
+
+            validClickCount++;
+
+            this.logger.info(
+              {
+                x,
+                y,
+                attempt,
+                validClickCount,
+                maxRandomAttempts,
+              },
+              "找到有效的遮罩空白区域坐标"
+            );
+
+            // 点击有效坐标
+            await this.page.mouse.click(x, y);
+
+            // 等待返回搜索结果页
+            const returnedToSearch =
+              await this.waitForSearchResults(3000);
+
+            if (returnedToSearch) {
+              await this.logDetailClosed(
+                "随机点击遮罩"
+              );
+
+              return;
+            }
+
+            // 遮罩消失但 URL 尚未完成变化时，再给页面一点时间
+            if (!(await detailMask.isVisible())) {
+              const returnedAfterHidden =
+                await this.waitForSearchResults(1500);
+
+              if (returnedAfterHidden) {
+                await this.logDetailClosed(
+                  "随机点击遮罩"
+                );
+
+                return;
+              }
+
+              break;
+            }
+
+            this.logger.warn(
+              {
+                x,
+                y,
+                attempt,
+              },
+              "遮罩空白区域点击后详情仍然存在，继续尝试"
+            );
+          }
+        } else {
+          this.logger.warn(
+            { minX, maxX, minY, maxY },
+            "遮罩可点击范围无效，跳过随机点击"
+          );
+        }
       }
-
-      // 情况 2：仍然处于详情页，尝试 Escape
+    } else {
       this.logger.warn(
         {
           url: this.page.url(),
           maskCount: await detailMask.count(),
         },
-        "详情页遮罩不可见，尝试 Escape"
-      );
-
-      await this.page.keyboard.press("Escape");
-
-      const returnedToSearch =
-        await this.waitForSearchResults(3000);
-
-      if (returnedToSearch) {
-        await this.logDetailClosed(
-          "Escape（遮罩原本不可见）"
-        );
-
-        return;
-      }
-
-      // Escape 失败，输出诊断信息
-      const diagnostics =
-        await this.getCloseDiagnostics();
-
-      this.logger.error(
-        { diagnostics },
-        "详情页遮罩不可见，Escape 也未能关闭详情"
-      );
-
-      throw new Error(
-        "笔记详情无法关闭，请检查 DOM 诊断日志"
+        "详情遮罩当前不可见，跳过随机点击"
       );
     }
 
+    this.logger.warn(
+      {
+        validClickCount,
+        maxRandomAttempts,
+      },
+      "随机点击未能关闭弹层，尝试点击叉号按钮"
+    );
+
     // ==============================
-    // 第二阶段：获取遮罩位置
+    // 第三阶段：点击右上角 X 按钮
     // ==============================
 
-    const box = await detailMask.boundingBox();
+    const closeButton = detailMask.locator(
+      ".close-circle"
+    ).first();
 
-    if (!box) {
-      this.logger.warn(
-        "无法获取遮罩位置，准备使用 Escape"
-      );
+    const closeButtonCount = await closeButton.count();
 
-    } else {
+    this.logger.info(
+      { closeButtonCount },
+      "关闭叉号按钮定位结果"
+    );
 
-      // 获取浏览器可视区域尺寸
-      const viewport = await this.page.evaluate(() => {
-        return {
-          width: window.innerWidth,
-          height: window.innerHeight,
-        };
-      });
+    if (closeButtonCount > 0) {
+      try {
+        await closeButton.waitFor({
+          state: "visible",
+          timeout: 3000,
+        });
 
-      // 留出 2px 边缘，避免点击元素边界
-      const minX = Math.max(
-        0,
-        Math.ceil(box.x + 2)
-      );
+        await closeButton.click({
+          timeout: 5000,
+        });
 
-      const maxX = Math.min(
-        viewport.width - 1,
-        Math.floor(box.x + box.width - 2)
-      );
+        const returnedToSearch =
+          await this.waitForSearchResults(3000);
 
-      const minY = Math.max(
-        0,
-        Math.ceil(box.y + 2)
-      );
-
-      const maxY = Math.min(
-        viewport.height - 1,
-        Math.floor(box.y + box.height - 2)
-      );
-
-      this.logger.info(
-        {
-          box,
-          viewport,
-          minX,
-          maxX,
-          minY,
-          maxY,
-        },
-        "遮罩层可点击范围"
-      );
-
-      // ==============================
-      // 第三阶段：随机寻找有效坐标
-      // ==============================
-
-      const maxAttempts = 5;
-
-      let validClickCount = 0;
-
-      if (minX <= maxX && minY <= maxY) {
-
-        for (
-          let attempt = 1;
-          attempt <= maxAttempts;
-          attempt++
-        ) {
-
-          // 生成随机整数坐标
-          const x =
-            Math.floor(
-              Math.random() * (maxX - minX + 1)
-            ) + minX;
-
-          const y =
-            Math.floor(
-              Math.random() * (maxY - minY + 1)
-            ) + minY;
-
-          // 判断坐标是否直接命中遮罩层
-          const isMask = await detailMask.evaluate(
-            (element, position) => {
-              const target = document.elementFromPoint(
-                position.x,
-                position.y
-              );
-
-              return target === element;
-            },
-            { x, y }
+        if (returnedToSearch) {
+          await this.logDetailClosed(
+            "点击 X 关闭按钮"
           );
 
-          // 没有直接命中遮罩层，重新生成坐标
-          if (!isMask) {
-            continue;
-          }
+          return;
+        }
 
-          validClickCount++;
+        // 某些情况下弹层先隐藏，URL 随后才变化
+        if (!(await detailMask.isVisible())) {
+          const returnedAfterHidden =
+            await this.waitForSearchResults(1500);
 
-          this.logger.info(
-            {
-              x,
-              y,
-              attempt,
-            },
-            "找到有效的遮罩点击坐标"
-          );
-
-          // 点击有效坐标
-          await this.page.mouse.click(x, y);
-
-          // 等待返回搜索结果页
-          const returnedToSearch =
-            await this.waitForSearchResults(3000);
-
-          if (returnedToSearch) {
+          if (returnedAfterHidden) {
             await this.logDetailClosed(
-              "随机点击遮罩"
+              "点击 X 关闭按钮"
             );
 
             return;
           }
-
-          // 如果遮罩已经消失，但 URL 没有变化，
-          // 不继续随机点击，转入备用关闭逻辑
-          if (!(await detailMask.isVisible())) {
-            break;
-          }
-
-          this.logger.warn(
-            {
-              x,
-              y,
-              attempt,
-            },
-            "遮罩点击后详情仍然存在"
-          );
         }
-      }
 
+        this.logger.warn(
+          "点击 X 按钮后，笔记详情仍未关闭"
+        );
+      } catch (error: unknown) {
+        this.logger.warn(
+          { err: error },
+          "点击 X 关闭按钮失败，准备尝试 Escape"
+        );
+      }
+    } else {
       this.logger.warn(
-        {
-          validClickCount,
-          maxAttempts,
-        },
-        "随机点击未能关闭弹层，尝试 Escape"
+        "没有找到 .close-circle 按钮，准备尝试 Escape"
       );
     }
 
@@ -1057,7 +1420,14 @@ export class XhsPage {
     // 第四阶段：Escape 备用关闭
     // ==============================
 
-    await this.page.keyboard.press("Escape");
+    try {
+      await this.page.keyboard.press("Escape");
+    } catch (error: unknown) {
+      this.logger.warn(
+        { err: error },
+        "发送 Escape 按键时发生异常"
+      );
+    }
 
     const returnedToSearch =
       await this.waitForSearchResults(3000);
@@ -1078,12 +1448,17 @@ export class XhsPage {
       await this.getCloseDiagnostics();
 
     this.logger.error(
-      { diagnostics },
-      "随机点击和 Escape 均未能关闭笔记详情"
+      {
+        diagnostics,
+        validClickCount,
+        maxRandomAttempts,
+        closeButtonCount,
+      },
+      "随机点击、X 按钮和 Escape 均未能关闭笔记详情"
     );
 
     throw new Error(
-      "笔记详情关闭失败，已尝试随机点击遮罩和 Escape"
+      "笔记详情关闭失败，已尝试随机点击遮罩、X 按钮和 Escape"
     );
   }
 }
