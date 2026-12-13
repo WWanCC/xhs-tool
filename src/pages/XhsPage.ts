@@ -886,6 +886,73 @@ export class XhsPage {
   }
 
   // ==============================
+  // 填入评论内容
+  // ==============================
+
+  async fillCommentInput(
+    comment: string
+  ): Promise<void> {
+    const normalizedComment = comment.trim();
+
+    if (!normalizedComment) {
+      throw new Error("评论内容不能为空");
+    }
+
+    this.logger.info(
+      { comment: normalizedComment },
+      "开始填入评论内容"
+    );
+
+    const commentInput = this.page.locator(
+      "#content-textarea"
+    );
+
+    const inputCount = await commentInput.count();
+
+    if (inputCount !== 1) {
+      throw new Error(
+        `评论编辑区域数量异常，预期 1 个，实际 ${inputCount}`
+      );
+    }
+
+    await commentInput.waitFor({
+      state: "visible",
+      timeout: 10000,
+    });
+
+    if (!(await commentInput.isEditable())) {
+      throw new Error("评论编辑区域当前不可编辑");
+    }
+
+    // contenteditable 元素可以直接使用 locator.fill()
+    await commentInput.fill(normalizedComment);
+
+    // contenteditable 不是 input，使用 innerText 验证
+    const actualText = (
+      await commentInput.innerText()
+    ).trim();
+
+    this.logger.info(
+      {
+        expected: normalizedComment,
+        actual: actualText,
+      },
+      "评论内容填入结果"
+    );
+
+    if (actualText !== normalizedComment) {
+      throw new Error(
+        `评论填入结果不一致，预期：${normalizedComment}，实际：${actualText}`
+      );
+    }
+
+    this.logger.info(
+      { comment: actualText },
+      "评论内容填入成功"
+    );
+  }
+
+  // ==============================
   // 固定停留
   // ==============================
 

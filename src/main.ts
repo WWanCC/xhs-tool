@@ -1,4 +1,3 @@
-
 import { appConfig } from "./config/appConfig.js";
 import { BrowserManager } from "./browser/BrowserManager.js";
 import { XhsPage } from "./pages/XhsPage.js";
@@ -10,6 +9,8 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 
 const logger = createLogger("main");
+
+const COMMENT_TEXT = "给你点赞";
 
 // ==============================
 // 类型定义
@@ -252,8 +253,20 @@ async function processNoteBatches(
       await xhsPage.clickCommentInput();
 
       // ==============================
-      // 5. 固定停留
+      // 5. 填入固定评论
+      // ==============================
 
+      await xhsPage.fillCommentInput(COMMENT_TEXT);
+
+      logger.info(
+        {
+          noteId: openedNoteId,
+          comment: COMMENT_TEXT,
+        },
+        "评论文本已填入，准备关闭当前笔记并继续遍历"
+      );
+
+      // 固定停留后关闭详情，再记录当前笔记 ID。
       await xhsPage.waitFixedDuration(dwellTime);
 
       // ==============================
@@ -301,7 +314,7 @@ async function processNoteBatches(
 
           processedNoteId: openedNoteId,
         },
-        "当前笔记处理完成，进度已保存"
+        "当前笔记评论文本已填入并关闭，进度已保存"
       );
 
       // ==============================
@@ -563,7 +576,7 @@ async function main(): Promise<void> {
   // 本次任务数量
   // ==============================
 
-  // 9. 输入本次新增处理数量
+  // 输入本次新增处理数量
   const targetCount = await askPositiveInteger(
     "\n请输入本次新增处理数量："
   );
@@ -572,18 +585,21 @@ async function main(): Promise<void> {
     {
       keyword,
       targetCount,
+      comment: COMMENT_TEXT,
       historicalCount: progressStore.processedCount,
     },
-    "已确定本次任务目标"
+    "已确定批量草稿填入任务目标"
   );
 
   stdout.write(
-    "\n========== 任务信息 ==========\n" +
+    "\n========== 批量草稿填入任务 ==========\n" +
     `搜索关键词：${keyword}\n` +
     `历史累计：${progressStore.processedCount}\n` +
-    `本次目标：${targetCount}\n` +
+    `本次目标：${targetCount} 篇\n` +
+    `评论内容：${COMMENT_TEXT}\n` +
     `预计累计：${progressStore.processedCount + targetCount}\n` +
-    "==============================\n"
+    "只填入文本，不发送评论；关闭后记录已处理 ID。\n" +
+    "======================================\n"
   );
 
   // ==============================
@@ -656,9 +672,11 @@ async function main(): Promise<void> {
   stdout.write(
     "\n========== 本次任务结束 ==========\n" +
     `搜索关键词：${keyword}\n` +
-    `计划处理：${summary.targetCount}\n` +
-    `本次新增：${summary.processedThisRun}\n` +
-    `关键词累计：${summary.totalProcessedForKeyword}\n` +
+    `计划处理：${summary.targetCount} 篇\n` +
+    `本次新增：${summary.processedThisRun} 篇\n` +
+    `关键词累计：${summary.totalProcessedForKeyword} 篇\n` +
+    `评论内容：${COMMENT_TEXT}\n` +
+    "发送状态：未发送\n" +
     `结束原因：${endReasonMessages[summary.endReason]}\n` +
     "==================================\n"
   );

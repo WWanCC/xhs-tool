@@ -5,8 +5,7 @@
       "files": [
         "src/pages/XhsPage.ts",
         ".vscode/changelists.json",
-        "src/main.ts",
-        "src/services/NoteProgressStore.ts"
+        "src/main.ts"
       ]
     }
   ],
