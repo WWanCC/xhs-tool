@@ -1,3 +1,4 @@
+
 import {
   chromium,
   type Browser,
@@ -9,8 +10,7 @@ import type { BrowserConfig } from "../config/appConfig.js";
 import { createLogger } from "../logger/index.js";
 
 // BrowserManager 启动后返回的对象。
-// Persistent 模式下 BrowserContext.browser() 的类型允许返回 null，
-// 因此这里如实声明为 Browser | null。
+// Persistent 模式下 BrowserContext.browser() 的类型允许返回 null。
 export interface BrowserSession {
   browser: Browser | null;
   context: BrowserContext;
@@ -29,11 +29,10 @@ export class BrowserManager {
   private shouldCloseContext = false;
 
   // 当前管理器是否负责关闭 Browser 或断开 CDP 连接。
-  // Persistent 模式通常由 context.close() 自动关闭浏览器，
-  // 但保留 Browser 引用作为 Context 关闭失败时的兜底。
+  // Persistent 模式由 context.close() 负责关闭浏览器。
   private shouldCloseBrowser = false;
 
-  // CDP 模式复用外部默认 Context 时，只有本管理器新建的 Page 才由本管理器关闭。
+  // CDP 模式下，只有本管理器新建的 Page 才由本管理器关闭。
   private shouldClosePage = false;
 
   private readonly logger = createLogger("BrowserManager");
@@ -74,7 +73,10 @@ export class BrowserManager {
 
     // Persistent 模式优先复用空白页，避免每次启动都遗留一个空白标签。
     if (options.reuseFirstPage) {
-      const blankPage = pages.find((item) => item.url() === "about:blank");
+      const blankPage = pages.find(
+        (item) => item.url() === "about:blank",
+      );
+
       if (blankPage) {
         this.logger.info("复用持久化浏览器中的空白 Page");
         return blankPage;
@@ -82,7 +84,9 @@ export class BrowserManager {
     }
 
     const page = await context.newPage();
+
     this.logger.info("未找到匹配标签页，已新建 Page");
+
     return page;
   }
 
@@ -93,7 +97,10 @@ export class BrowserManager {
       throw new Error("浏览器已经启动");
     }
 
-    this.logger.info({ mode: this.config.mode }, "开始启动浏览器");
+    this.logger.info(
+      { mode: this.config.mode },
+      "开始启动浏览器",
+    );
 
     try {
       // =====================================
@@ -110,6 +117,7 @@ export class BrowserManager {
         this.logger.info("已连接到外部 Chrome");
 
         const context = browser.contexts()[0];
+
         if (!context) {
           throw new Error("没有找到 Chrome 默认 BrowserContext");
         }
@@ -118,6 +126,7 @@ export class BrowserManager {
         this.shouldCloseContext = false;
 
         const pagesBefore = context.pages();
+
         const page = await this.getOrCreatePage(context, {
           reuseFirstPage: false,
         });
@@ -139,71 +148,47 @@ export class BrowserManager {
       // =====================================
       // 模式二：Persistent，持久化用户数据目录
       // =====================================
-      if (this.config.mode === "persistent") {
-        const userDataDir = this.config.userDataDir.trim();
-        if (!userDataDir) {
-          throw new Error("Persistent 模式必须配置 userDataDir");
-        }
+      const userDataDir = this.config.userDataDir.trim();
 
-        const context = await chromium.launchPersistentContext(
-          userDataDir,
-          {
-            headless: this.config.headless,
-            slowMo: this.config.slowMo,
-          },
+      if (!userDataDir) {
+        throw new Error(
+          "Persistent 模式必须配置 userDataDir",
         );
-
-        this.context = context;
-        this.shouldCloseContext = true;
-
-        // launchPersistentContext 返回 BrowserContext，而不是 Browser。
-        // browser() 的公开类型为 Browser | null。
-        const browser = context.browser();
-        this.browser = browser;
-        this.shouldCloseBrowser = false;
-
-        this.logger.info(
-          { userDataDir },
-          "持久化 Chromium 启动成功",
-        );
-
-        const page = await this.getOrCreatePage(context, {
-          reuseFirstPage: true,
-        });
-
-        this.page = page;
-
-        this.logger.info(
-          { pageCount: context.pages().length },
-          "持久化浏览器会话准备完成",
-        );
-
-        return { browser, context, page };
       }
 
-      // =====================================
-      // 模式三：Launch，启动临时浏览器
-      // =====================================
-      const browser = await chromium.launch({
-        headless: this.config.headless,
-        slowMo: this.config.slowMo,
-      });
+      const context = await chromium.launchPersistentContext(
+        userDataDir,
+        {
+          headless: this.config.headless,
+          slowMo: this.config.slowMo,
+        },
+      );
 
-      this.browser = browser;
-      this.shouldCloseBrowser = true;
-
-      this.logger.info("Chromium 启动成功");
-
-      const context = await browser.newContext();
       this.context = context;
       this.shouldCloseContext = true;
 
-      this.logger.info("BrowserContext 创建成功");
+      // launchPersistentContext 返回 BrowserContext，而不是 Browser。
+      // browser() 的公开类型为 Browser | null。
+      const browser = context.browser();
 
-      const page = await context.newPage();
+      this.browser = browser;
+      this.shouldCloseBrowser = false;
+
+      this.logger.info(
+        { userDataDir },
+        "持久化 Chromium 启动成功",
+      );
+
+      const page = await this.getOrCreatePage(context, {
+        reuseFirstPage: true,
+      });
+
       this.page = page;
 
-      this.logger.info("Page 创建成功");
+      this.logger.info(
+        { pageCount: context.pages().length },
+        "持久化浏览器会话准备完成",
+      );
 
       return { browser, context, page };
     } catch (error: unknown) {
@@ -212,7 +197,11 @@ export class BrowserManager {
       try {
         await this.close();
       } catch (cleanupError: unknown) {
-        this.logError(cleanupError, "启动失败后的资源清理失败");
+        this.logError(
+          cleanupError,
+          "启动失败后的资源清理失败",
+        );
+
         throw new AggregateError(
           [error, cleanupError],
           "浏览器启动失败，并且资源清理也失败",
@@ -223,7 +212,8 @@ export class BrowserManager {
     }
   }
 
-  // 关闭由当前管理器拥有的资源；CDP 外部默认 Context 不会被关闭。
+  // 关闭由当前管理器拥有的资源。
+  // CDP 外部默认 Context 和外部 Chrome 不会被关闭。
   async close(): Promise<void> {
     if (!this.browser && !this.context && !this.page) {
       this.logger.debug("没有需要关闭的浏览器资源");
@@ -243,6 +233,7 @@ export class BrowserManager {
 
         this.page = null;
         this.shouldClosePage = false;
+
         this.logger.info("本管理器创建的 CDP Page 已关闭");
       } catch (error: unknown) {
         errors.push(error);
@@ -250,7 +241,7 @@ export class BrowserManager {
       }
     }
 
-    // 2. Launch / Persistent 模式关闭自己创建的 Context。
+    // 2. Persistent 模式关闭自己创建的 Context。
     if (this.shouldCloseContext && this.context) {
       try {
         await this.context.close();
@@ -269,7 +260,8 @@ export class BrowserManager {
         errors.push(error);
         this.logError(error, "关闭 BrowserContext 失败");
 
-        // Persistent 模式下，context.close() 失败时尝试通过 Browser 兜底关闭。
+        // Persistent 模式下，context.close() 失败时，
+        // 尝试通过 Browser.close() 兜底关闭。
         if (
           this.config.mode === "persistent" &&
           this.browser?.isConnected()
@@ -283,17 +275,24 @@ export class BrowserManager {
             this.shouldCloseContext = false;
             this.shouldCloseBrowser = false;
 
-            this.logger.warn("已通过 Browser.close() 完成持久化浏览器兜底关闭");
+            this.logger.warn(
+              "已通过 Browser.close() 完成持久化浏览器兜底关闭",
+            );
           } catch (fallbackError: unknown) {
             errors.push(fallbackError);
-            this.logError(fallbackError, "持久化浏览器兜底关闭失败");
+
+            this.logError(
+              fallbackError,
+              "持久化浏览器兜底关闭失败",
+            );
           }
         }
       }
     }
 
-    // 3. Launch 模式关闭 Browser；CDP 模式断开 Playwright 连接。
-    // Persistent 模式通常已由 context.close() 自动关闭 Browser。
+    // 3. CDP 模式断开 Playwright 连接。
+    // browser.close() 对已连接的外部 Chrome 只断开连接，
+    // 不会关闭外部 Chrome 进程。
     if (this.shouldCloseBrowser && this.browser) {
       try {
         if (this.browser.isConnected()) {
@@ -303,18 +302,19 @@ export class BrowserManager {
         this.browser = null;
         this.context = null;
         this.page = null;
+
         this.shouldCloseBrowser = false;
         this.shouldCloseContext = false;
         this.shouldClosePage = false;
 
         if (this.config.mode === "cdp") {
-          this.logger.info("CDP 连接已断开，外部 Chrome 保持运行");
-        } else {
-          this.logger.info("本地 Chromium 已关闭");
+          this.logger.info(
+            "CDP 连接已断开，外部 Chrome 保持运行",
+          );
         }
       } catch (error: unknown) {
         errors.push(error);
-        this.logError(error, "关闭 Browser 或断开 CDP 连接失败");
+        this.logError(error, "断开 CDP 连接失败");
       }
     }
 
@@ -323,6 +323,7 @@ export class BrowserManager {
       this.browser = null;
       this.context = null;
       this.page = null;
+
       this.shouldCloseBrowser = false;
       this.shouldCloseContext = false;
       this.shouldClosePage = false;
@@ -333,7 +334,10 @@ export class BrowserManager {
     }
 
     if (errors.length > 1) {
-      throw new AggregateError(errors, "关闭浏览器资源时发生多个错误");
+      throw new AggregateError(
+        errors,
+        "关闭浏览器资源时发生多个错误",
+      );
     }
 
     this.logger.debug("BrowserManager 资源引用已重置");

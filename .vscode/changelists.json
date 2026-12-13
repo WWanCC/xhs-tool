@@ -4,8 +4,20 @@
       "name": "Default",
       "files": [
         "src/pages/XhsPage.ts",
+        "src/main.ts",
+        "src/logger/index.ts",
+        "src/services/NoteProgressStore.ts",
+        "src/services/TaskController.ts",
+        "src/cli/prompts.ts",
+        "src/tasks/NoteBatchProcessor.ts",
+        "src/tasks/NoteProgressStore.ts",
+        "src/tasks/TaskController.ts",
+        "src/xhs/components/CommentEditor.ts",
+        "src/xhs/components/NoteDetailPanel.ts",
+        "src/xhs/pages/XhsSearchPage.ts",
         ".vscode/changelists.json",
-        "src/main.ts"
+        "src/browser/BrowserManager.ts",
+        "src/config/appConfig.ts"
       ]
     }
   ],
