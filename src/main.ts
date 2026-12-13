@@ -132,9 +132,8 @@ async function processNoteBatches(
   // 处理参数
   // ==============================
 
-  // 随机滚动距离
-  const minScrollDistance = 600;
-  const maxScrollDistance = 1000;
+  // 固定滚动距离
+  const scrollDistance = 800;
 
   // 新笔记等待时间
   const newNotesWaitTimeout = 8000;
@@ -142,9 +141,8 @@ async function processNoteBatches(
   // 连续没有发现新笔记的最大次数
   const maxConsecutiveEmptyScrolls = 3;
 
-  // 笔记详情随机停留时间
-  const minDwellTime = 2000;
-  const maxDwellTime = 5000;
+  // 笔记详情固定停留时间
+  const dwellTime = 3000;
 
   // ==============================
   // 统计信息
@@ -254,13 +252,9 @@ async function processNoteBatches(
       await xhsPage.clickCommentInput();
 
       // ==============================
-      // 5. 随机停留
-      // ==============================
+      // 5. 固定停留
 
-      await xhsPage.waitRandomDuration(
-        minDwellTime,
-        maxDwellTime
-      );
+      await xhsPage.waitFixedDuration(dwellTime);
 
       // ==============================
       // 6. 关闭笔记详情
@@ -392,14 +386,8 @@ async function processNoteBatches(
     }
 
     // ==============================
-    // 13. 随机生成滚动距离
+    // 13. 使用固定滚动距离
     // ==============================
-
-    const scrollDistance =
-      Math.floor(
-        Math.random() *
-        (maxScrollDistance - minScrollDistance + 1)
-      ) + minScrollDistance;
 
     logger.info(
       {
@@ -602,14 +590,10 @@ async function main(): Promise<void> {
   // 搜索
   // ==============================
 
-  // 10. 随机间隔逐字输入
+  // 10. 直接输入搜索关键词
   logger.info("开始输入搜索关键词");
 
-  await xhsPage.typeSearchKeyword(
-    keyword,
-    80,
-    250
-  );
+  await xhsPage.typeSearchKeyword(keyword);
 
   // 11. 提交搜索
   logger.info("准备提交搜索");

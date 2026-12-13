@@ -19,9 +19,9 @@ import { createLogger } from "../logger/index.js";
 
 // 单个关键词的进度
 interface KeywordProgress {
-  noteIds: string[];
-
   processedCount: number;
+
+  noteIds: string[];
 }
 
 // V2 持久化结构
@@ -283,8 +283,8 @@ export class NoteProgressStore {
         );
 
         migratedKeywords[storedKeyword] = {
-          noteIds,
           processedCount: noteIds.length,
+          noteIds,
         };
       }
 
@@ -347,6 +347,26 @@ export class NoteProgressStore {
       // 以去重后的 ID 数量作为权威统计值
       const processedCount = noteIds.length;
 
+      // 检查 JSON 字段顺序是否符合新格式
+      const storedFieldOrder = Object.keys(storedProgress);
+
+      const hasExpectedFieldOrder =
+        storedFieldOrder[0] === "processedCount" &&
+        storedFieldOrder[1] === "noteIds";
+
+      if (!hasExpectedFieldOrder) {
+        needsRepair = true;
+
+        logger.info(
+          {
+            keyword: storedKeyword,
+            storedFieldOrder,
+            expectedFieldOrder: ["processedCount", "noteIds"],
+          },
+          "持久化字段顺序不符合预期，将自动调整"
+        );
+      }
+
       if (
         storedProgress.processedCount !== processedCount
       ) {
@@ -364,8 +384,8 @@ export class NoteProgressStore {
       }
 
       keywords[storedKeyword] = {
-        noteIds,
         processedCount,
+        noteIds,
       };
     }
 
@@ -377,7 +397,7 @@ export class NoteProgressStore {
     // 恢复当前关键词的 ID
     this.restoreCurrentIds();
 
-    // 如果发现统计值不一致，自动修复 JSON
+    // 如果发现统计值或字段顺序不符合预期，自动修复 JSON
     if (needsRepair) {
       await this.save();
     }
@@ -434,8 +454,8 @@ export class NoteProgressStore {
           : [...progress.noteIds];
 
       nextKeywords[storedKeyword] = {
-        noteIds,
         processedCount: noteIds.length,
+        noteIds,
       };
     }
 
@@ -450,8 +470,8 @@ export class NoteProgressStore {
       const noteIds = [...this.ids];
 
       nextKeywords[this.keyword] = {
-        noteIds,
         processedCount: noteIds.length,
+        noteIds,
       };
     }
 
