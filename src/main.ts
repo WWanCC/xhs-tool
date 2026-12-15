@@ -1,47 +1,25 @@
 
-import { chromium } from "playwright";
-import pino from "pino";
+import { createBrowser } from "./browser/createBrowser.js";
+import { logger } from "./logger.js";
 
-const logger = pino({
-    level: "info",
-});
+const log = logger.child({ module: "main" });
 
 async function main(): Promise<void> {
-    logger.info("Playwright V2 启动");
-
-    const context = await chromium.launchPersistentContext(
-        "./data/v2-profile",
-        {
-            headless: false,
-        },
-    );
+    const session = await createBrowser();
 
     try {
-        const page = await context.newPage();
-
-        await page.setContent(`
-            <!DOCTYPE html>
-            <html lang="zh-CN">
-                <head>
-                    <title>Playwright V2</title>
-                </head>
-                <body>
-                    <h1>V2 环境运行成功</h1>
-                </body>
-            </html>
-        `);
-
-        logger.info(
-            { title: await page.title() },
-            "Chromium 页面创建成功",
+        log.info(
+            {
+                pageCount: session.context.pages().length,
+            },
+            "Browser context ready",
         );
     } finally {
-        await context.close();
-        logger.info("浏览器上下文已关闭");
+        await session.close();
     }
 }
 
 main().catch((error: unknown) => {
-    logger.error({ err: error }, "程序运行失败");
+    log.error({ err: error }, "Application failed");
     process.exitCode = 1;
 });
