@@ -1,18 +1,27 @@
-
 import { createBrowser } from "./browser/createBrowser.js";
+import { getOrCreatePage } from "./browser/getOrCreatePage.js";
+import { createSearchPage } from "./xhs/searchPage/createSearchPage.js";
+import { appConfig } from "./config.js";
 import { logger } from "./logger.js";
 
-const log = logger.child({ module: "main" });
+const log = logger.child({ module: "[main]" });
 
 async function main(): Promise<void> {
     const session = await createBrowser();
 
     try {
+        const page = await getOrCreatePage(
+            session.context,
+            appConfig.xhs.baseUrl,
+        );
+
+        const searchPage = createSearchPage(page);
+
+        await searchPage.open();
+
         log.info(
-            {
-                pageCount: session.context.pages().length,
-            },
-            "Browser context ready",
+            { title: await page.title() },
+            "XHS page ready",
         );
     } finally {
         await session.close();
