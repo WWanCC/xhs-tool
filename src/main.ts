@@ -4,6 +4,7 @@ import { createSearchPage } from "./xhs/searchPage/createSearchPage.js";
 import { waitForManualLogin } from "./xhs/auth/waitForManualLogin.js";
 import { logger } from "./logger.js";
 import { appConfig } from "./config.js";
+import {checkLoginStatus} from "./xhs/auth/checkLoginStatus.js";
 
 const log = logger.child({ module: "main" });
 
@@ -17,14 +18,16 @@ async function main(): Promise<void> {
         );
 
         const searchPage = createSearchPage(page);
-
-        // 打开小红书
         await searchPage.open();
+        const roleLocator = page.getByRole("textbox");
 
-        // 等待人工登录
-        await waitForManualLogin();
+        const idLocator = page.locator("#search-input-in-feeds");
 
-        log.info("Login step completed, ready for next task");
+        log.info({
+            roleCount: await roleLocator.count(),
+            idCount: await idLocator.count(),
+            idVisible: await idLocator.isVisible(),
+        }, "Search input inspection");
 
     } finally {
         await session.close();

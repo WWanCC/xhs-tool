@@ -3,7 +3,7 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { logger } from "../../logger.js";
 
-const log = logger.child({ module: "auth" });
+const log = logger.child({ module: "[auth]" });
 
 export async function waitForManualLogin(): Promise<void> {
     const rl = createInterface({
