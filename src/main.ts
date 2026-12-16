@@ -1,10 +1,11 @@
 import { createBrowser } from "./browser/createBrowser.js";
 import { getOrCreatePage } from "./browser/getOrCreatePage.js";
 import { createSearchPage } from "./xhs/searchPage/createSearchPage.js";
-import { appConfig } from "./config.js";
+import { waitForManualLogin } from "./xhs/auth/waitForManualLogin.js";
 import { logger } from "./logger.js";
+import { appConfig } from "./config.js";
 
-const log = logger.child({ module: "[main]" });
+const log = logger.child({ module: "main" });
 
 async function main(): Promise<void> {
     const session = await createBrowser();
@@ -17,12 +18,14 @@ async function main(): Promise<void> {
 
         const searchPage = createSearchPage(page);
 
+        // 打开小红书
         await searchPage.open();
 
-        log.info(
-            { title: await page.title() },
-            "XHS page ready",
-        );
+        // 等待人工登录
+        await waitForManualLogin();
+
+        log.info("Login step completed, ready for next task");
+
     } finally {
         await session.close();
     }
