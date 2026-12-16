@@ -1,10 +1,11 @@
+
 import { createBrowser } from "./browser/createBrowser.js";
 import { getOrCreatePage } from "./browser/getOrCreatePage.js";
 import { createSearchPage } from "./xhs/searchPage/createSearchPage.js";
 import { waitForManualLogin } from "./xhs/auth/waitForManualLogin.js";
+import { checkLoginStatus } from "./xhs/auth/checkLoginStatus.js";
 import { logger } from "./logger.js";
 import { appConfig } from "./config.js";
-import {checkLoginStatus} from "./xhs/auth/checkLoginStatus.js";
 
 const log = logger.child({ module: "main" });
 
@@ -18,16 +19,42 @@ async function main(): Promise<void> {
         );
 
         const searchPage = createSearchPage(page);
+
+        // 打开小红书
         await searchPage.open();
-        const roleLocator = page.getByRole("textbox");
 
-        const idLocator = page.locator("#search-input-in-feeds");
+        // 检测登录状态
+        let isLoggedIn = await checkLoginStatus(page);
 
-        log.info({
-            roleCount: await roleLocator.count(),
-            idCount: await idLocator.count(),
-            idVisible: await idLocator.isVisible(),
-        }, "Search input inspection");
+        if (!isLoggedIn) {
+            await waitForManualLogin();
+
+            isLoggedIn = await checkLoginStatus(page);
+        }
+
+        if (!isLoggedIn) {
+            throw new Error("XHS login failed");
+        }
+
+        log.info("Login verified");
+
+        // 记录搜索前的 URL
+        const previousUrl = page.url();
+
+// 等待 URL 变化，同时执行搜索
+        await Promise.all([
+            page.waitForURL(
+                url => url.href !== previousUrl,
+                {
+                    timeout: appConfig.timeout.navigation,
+                },
+            ),
+
+            searchPage.search("AI漫剧"),
+        ]);
+
+// 搜索完成后读取 URL
+        log.info({ url: page.url() }, "Search navigation completed");
 
     } finally {
         await session.close();
