@@ -63,36 +63,41 @@ async function main(): Promise<void> {
         }, "Current note IDs collected");
 
         // 8. 检查是否获取到笔记
-        const firstNoteId = noteIds[0];
-
-        if (!firstNoteId) {
+        if (noteIds.length === 0) {
             throw new Error("No note IDs found");
         }
 
-        // 9. 打开第一篇笔记
-        await notePage.open(firstNoteId);
+        // 9. 顺序遍历当前获取到的所有笔记
+        for (const [index, noteId] of noteIds.entries()) {
 
+            log.info({
+                index: index + 1,
+                total: noteIds.length,
+                noteId,
+            }, "Processing note");
+
+            // 10. 打开当前笔记
+            await notePage.open(noteId);
+
+            // 11. 暂时不执行评论操作
+
+            // 12. 关闭当前笔记
+            await notePage.close();
+
+            log.info({
+                index: index + 1,
+                total: noteIds.length,
+                noteId,
+            }, "Note processing completed");
+        }
+
+        // 13. 当前批次完成
         log.info({
-            noteId: firstNoteId,
-            url: page.url(),
-        }, "Note navigation completed");
-
-        // 10. 暂停，人工观察详情
-        await page.pause();
-
-        // 11. 关闭笔记
-        await notePage.close();
-
-        // 12. 验证搜索列表恢复
-        const restoredIds = await noteList.getIds();
-
-        log.info({
-            count: restoredIds.length,
-            firstNoteId: restoredIds[0],
-        }, "Search list restored");
+            total: noteIds.length,
+        }, "Current note list traversal completed");
 
     } finally {
-        // 13. 关闭浏览器
+        // 14. 关闭浏览器
         await session.close();
     }
 }
