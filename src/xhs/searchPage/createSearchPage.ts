@@ -30,7 +30,9 @@ export function createSearchPage(page: Page) {
             page.waitForURL(
                 url =>
                     url.pathname === "/search_result_ai" &&
-                    url.searchParams.get("keyword") === keyword,
+                    decodeURIComponent(
+                        url.searchParams.get("keyword") ?? ""
+                    ) === keyword,
                 {
                     timeout: appConfig.timeout.navigation,
                     waitUntil: "domcontentloaded",
