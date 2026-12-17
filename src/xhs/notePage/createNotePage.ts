@@ -7,33 +7,68 @@ const log = logger.child({ module: "[notePage]" });
 
 export function createNotePage(page: Page) {
 
-    // 定位搜索结果中的真实笔记封面
-    const noteLinks = page.locator(
-        'section.note-item a.cover[href^="/search_result/"]'
-    );
+    async function open(noteId: string): Promise<void> {
+        // 1. 验证笔记 ID
+        if (!/^[a-f0-9]{24}$/i.test(noteId)) {
+            throw new Error(`Invalid note ID: ${noteId}`);
+        }
 
-    async function openFirstNote(): Promise<void> {
+        // 2. 根据 ID 定位笔记链接
+        const noteLink = page.locator(
+            `section.note-item a.cover[href*="${noteId}"]`
+        );
 
-        // 1. 等待第一篇笔记出现并可见
-        await noteLinks.first().waitFor({
+        // 3. 等待目标笔记出现
+        await noteLink.waitFor({
             state: "visible",
             timeout: appConfig.timeout.navigation,
         });
 
-        // 2. 获取当前笔记数量
-        const count = await noteLinks.count();
+        // 4. 确认匹配数量
+        const count = await noteLink.count();
 
-        log.info({ count }, "Note links found");
+        if (count !== 1) {
+            throw new Error(
+                `Expected one note link for ${noteId}, found ${count}`
+            );
+        }
 
-        // 3. 点击第一篇笔记
-        await noteLinks.first().click({
+        // 5. 点击指定笔记
+        await noteLink.click({
             timeout: appConfig.timeout.action,
         });
 
-        log.info("First note clicked");
+        log.info({ noteId }, "Note opened");
+    }
+
+    async function close(): Promise<void> {
+        // 1. 定位详情面板关闭按钮
+        const closeButton = page.locator(
+            ".close-circle .close"
+        );
+
+        // 2. 等待关闭按钮出现
+        await closeButton.waitFor({
+            state: "visible",
+            timeout: appConfig.timeout.action,
+        });
+
+        // 3. 点击关闭按钮
+        await closeButton.click({
+            timeout: appConfig.timeout.action,
+        });
+
+        // 4. 等待关闭按钮消失
+        await closeButton.waitFor({
+            state: "hidden",
+            timeout: appConfig.timeout.action,
+        });
+
+        log.info("Note closed");
     }
 
     return {
-        openFirstNote,
+        open,
+        close,
     };
 }

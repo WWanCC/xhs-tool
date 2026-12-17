@@ -3,6 +3,7 @@ import { createBrowser } from "./browser/createBrowser.js";
 import { getOrCreatePage } from "./browser/getOrCreatePage.js";
 
 import { createSearchPage } from "./xhs/searchPage/createSearchPage.js";
+import { createNoteList } from "./xhs/noteList/createNoteList.js";
 import { createNotePage } from "./xhs/notePage/createNotePage.js";
 
 import { waitForManualLogin } from "./xhs/auth/waitForManualLogin.js";
@@ -14,7 +15,6 @@ import { appConfig } from "./config.js";
 const log = logger.child({ module: "main" });
 
 async function main(): Promise<void> {
-
     // 1. 创建浏览器
     const session = await createBrowser();
 
@@ -27,6 +27,7 @@ async function main(): Promise<void> {
 
         // 3. 创建业务模块
         const searchPage = createSearchPage(page);
+        const noteList = createNoteList(page);
         const notePage = createNotePage(page);
 
         // 4. 打开小红书
@@ -37,7 +38,6 @@ async function main(): Promise<void> {
 
         if (!isLoggedIn) {
             await waitForManualLogin();
-
             isLoggedIn = await checkLoginStatus(page);
         }
 
@@ -54,18 +54,45 @@ async function main(): Promise<void> {
 
         log.info({ keyword }, "Search completed");
 
-        // 7. 打开第一篇笔记
-        await notePage.openFirstNote();
+        // 7. 获取当前页面笔记 ID
+        const noteIds = await noteList.getIds();
 
         log.info({
+            count: noteIds.length,
+            noteIds,
+        }, "Current note IDs collected");
+
+        // 8. 检查是否获取到笔记
+        const firstNoteId = noteIds[0];
+
+        if (!firstNoteId) {
+            throw new Error("No note IDs found");
+        }
+
+        // 9. 打开第一篇笔记
+        await notePage.open(firstNoteId);
+
+        log.info({
+            noteId: firstNoteId,
             url: page.url(),
         }, "Note navigation completed");
 
-        // 8. 暂停，人工检查详情页
+        // 10. 暂停，人工观察详情
         await page.pause();
 
+        // 11. 关闭笔记
+        await notePage.close();
+
+        // 12. 验证搜索列表恢复
+        const restoredIds = await noteList.getIds();
+
+        log.info({
+            count: restoredIds.length,
+            firstNoteId: restoredIds[0],
+        }, "Search list restored");
+
     } finally {
-        // 9. 释放浏览器
+        // 13. 关闭浏览器
         await session.close();
     }
 }
