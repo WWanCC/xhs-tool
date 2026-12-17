@@ -18,11 +18,6 @@ export function createNotePage(page: Page) {
             `section.note-item a.cover[href*="${noteId}"]`
         );
 
-        // 3. 等待目标笔记出现
-        await noteLink.waitFor({
-            state: "visible",
-            timeout: appConfig.timeout.navigation,
-        });
 
         // 4. 确认匹配数量
         const count = await noteLink.count();
@@ -47,11 +42,6 @@ export function createNotePage(page: Page) {
             ".close-circle .close"
         );
 
-        // 2. 等待关闭按钮出现
-        await closeButton.waitFor({
-            state: "visible",
-            timeout: appConfig.timeout.action,
-        });
 
         // 3. 点击关闭按钮
         await closeButton.click({
