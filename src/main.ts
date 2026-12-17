@@ -51,11 +51,12 @@ async function main(): Promise<void> {
             ),
 
             searchPage.search("AI漫剧"),
+
         ]);
 
 // 搜索完成后读取 URL
         log.info({ url: page.url() }, "Search navigation completed");
-
+        await page.pause();
     } finally {
         await session.close();
     }

@@ -26,11 +26,26 @@ export function createSearchPage(page: Page) {
 
         log.info({ keyword }, "Search keyword filled");
 
-        await searchInput.press("Enter", {
-            timeout: appConfig.timeout.action,
-        });
+        await Promise.all([
+            page.waitForURL(
+                url =>
+                    url.pathname === "/search_result_ai" &&
+                    url.searchParams.get("keyword") === keyword,
+                {
+                    timeout: appConfig.timeout.navigation,
+                    waitUntil: "domcontentloaded",
+                },
+            ),
 
-        log.info({ keyword }, "Search submitted");
+            searchInput.press("Enter", {
+                timeout: appConfig.timeout.action,
+            }),
+        ]);
+
+        log.info({
+            keyword,
+            url: page.url(),
+        }, "Search navigation completed");
     }
 
     return {
