@@ -5,6 +5,7 @@ import { getOrCreatePage } from "./browser/getOrCreatePage.js";
 import { createSearchPage } from "./xhs/searchPage/createSearchPage.js";
 import { createNoteList } from "./xhs/noteList/createNoteList.js";
 import { createNotePage } from "./xhs/notePage/createNotePage.js";
+import { createNoteTask } from "./tasks/createNoteTask.js";
 
 import { waitForManualLogin } from "./xhs/auth/waitForManualLogin.js";
 import { checkLoginStatus } from "./xhs/auth/checkLoginStatus.js";
@@ -54,50 +55,19 @@ async function main(): Promise<void> {
 
         log.info({ keyword }, "Search completed");
 
-        // 7. 获取当前页面笔记 ID
-        const noteIds = await noteList.getIds();
+        // 7. 创建笔记任务
+        const noteTask = createNoteTask(
+            noteList,
+            notePage,
+        );
 
-        log.info({
-            count: noteIds.length,
-            noteIds,
-        }, "Current note IDs collected");
+        // 8. 执行笔记任务
+        await noteTask.run();
 
-        // 8. 检查是否获取到笔记
-        if (noteIds.length === 0) {
-            throw new Error("No note IDs found");
-        }
-
-        // 9. 顺序遍历当前获取到的所有笔记
-        for (const [index, noteId] of noteIds.entries()) {
-
-            log.info({
-                index: index + 1,
-                total: noteIds.length,
-                noteId,
-            }, "Processing note");
-
-            // 10. 打开当前笔记
-            await notePage.open(noteId);
-
-            // 11. 暂时不执行评论操作
-
-            // 12. 关闭当前笔记
-            await notePage.close();
-
-            log.info({
-                index: index + 1,
-                total: noteIds.length,
-                noteId,
-            }, "Note processing completed");
-        }
-
-        // 13. 当前批次完成
-        log.info({
-            total: noteIds.length,
-        }, "Current note list traversal completed");
+        log.info("All note tasks completed");
 
     } finally {
-        // 14. 关闭浏览器
+        // 9. 关闭浏览器
         await session.close();
     }
 }
