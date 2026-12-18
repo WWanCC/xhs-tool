@@ -7,7 +7,7 @@ const log = logger.child({ module: "[notePage]" });
 
 export function createNotePage(page: Page) {
 
-    async function open(noteId: string): Promise<void> {
+    async function open(noteId: string): Promise<boolean> {
         // 1. 验证笔记 ID
         if (!/^[a-f0-9]{24}$/i.test(noteId)) {
             throw new Error(`Invalid note ID: ${noteId}`);
@@ -23,9 +23,12 @@ export function createNotePage(page: Page) {
         const count = await noteLink.count();
 
         if (count !== 1) {
-            throw new Error(
-                `Expected one note link for ${noteId}, found ${count}`
+            log.warn(
+                { noteId, count },
+                "Note skipped: link not found or duplicated"
             );
+
+            return false;
         }
 
         // 5. 点击指定笔记
@@ -34,6 +37,7 @@ export function createNotePage(page: Page) {
         });
 
         log.info({ noteId }, "Note opened");
+        return  true
     }
 
     async function close(): Promise<void> {

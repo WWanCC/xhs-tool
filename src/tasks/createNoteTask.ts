@@ -32,15 +32,11 @@ export function createNoteTask(
         let addedCount = 0;
 
         for (const noteId of noteIds) {
-            // 已经发现过就跳过
             if (discoveredIds.has(noteId)) {
                 continue;
             }
 
-            // 记录已发现 ID
             discoveredIds.add(noteId);
-
-            // 加入待处理队列
             pendingIds.push(noteId);
 
             addedCount++;
@@ -89,7 +85,13 @@ export function createNoteTask(
             }, "Processing note");
 
             // 打开笔记
-            await notePage.open(noteId);
+            const opened = await notePage.open(noteId);
+
+            // 打开失败，跳过当前笔记
+            if (!opened) {
+                log.warn({ noteId }, "Note skipped");
+                continue;
+            }
 
             // 暂时不执行评论操作
 
@@ -108,6 +110,7 @@ export function createNoteTask(
         log.info({
             discoveredCount: discoveredIds.size,
             processedCount: processedIds.size,
+            skippedCount: discoveredIds.size - processedIds.size,
             pendingCount: pendingIds.length - queueIndex,
         }, "Note task completed");
     }
