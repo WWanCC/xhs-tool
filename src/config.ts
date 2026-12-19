@@ -24,13 +24,28 @@ export const appConfig = {
     },
 
     task: {
+        // 搜索关键词
         keyword: "AI漫剧",
-        targetCount: 0, // 首次先验证两篇，0 表示不限制成功数
+
+        // 目标成功处理数量，0 表示不限制
+        targetCount: 0,
+
+        // 打开帖子后的最短停留时间（毫秒）
         minStayMs: 1000,
+
+        // 打开帖子后的最长停留时间（毫秒）
         maxStayMs: 2000,
+
+        // 每次滚动的距离占可视区域高度的比例
         scrollRatio: 0.5,
+
+        // 允许连续无法推进的最大轮数
         maxIdleRounds: 4,
+
+        // 列表最大推进轮数
         maxScrolls: 300,
+
+        // 等待列表加载新帖子的时间上限（毫秒）
         loadWaitMs: 2500,
     },
 
