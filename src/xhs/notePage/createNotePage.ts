@@ -4,8 +4,10 @@ import { appConfig } from "../../config.js";
 import { assertAccessible } from "../guard.js";
 
 export function createNotePage(page: Page) {
+    const checkAccess = () => assertAccessible(page);
+
     async function verify(noteId: string) {
-        await assertAccessible(page);
+        await checkAccess();
         const path = new URL(page.url()).pathname;
         const id = /^\/(?:search_result|explore)\/([a-f0-9]{24})\/?$/i.exec(path)?.[1];
         if (id?.toLowerCase() !== noteId) throw new Error("详情地址与预期笔记不符");
@@ -20,12 +22,12 @@ export function createNotePage(page: Page) {
             waitUntil: "domcontentloaded",
             timeout: appConfig.timeout.navigation,
         });
-        await assertAccessible(page);
+        await checkAccess();
         if (response && [404, 410].includes(response.status())) return false;
         if (!response?.ok()) throw new Error("详情请求异常 HTTP " + (response?.status() ?? "unknown"));
         await verify(note.noteId);
         return true;
     }
 
-    return { open, verify };
+    return { open, verify, checkAccess };
 }

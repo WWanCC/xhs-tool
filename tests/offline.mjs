@@ -6,7 +6,46 @@ import { createNotePage } from '../dist/xhs/notePage/createNotePage.js';
 import { createNoteTask } from '../dist/tasks/createNoteTask.js';
 import { appConfig } from '../dist/config.js';
 
+test('间隔覆盖跨轮和失效链接，重复 ID、首篇和任务结束不多等', async t => {
+    const original = { ...appConfig.task };
+    t.after(() => Object.assign(appConfig.task, original));
+    Object.assign(appConfig.task, { targetCount: 2, minStayMs: 15, maxStayMs: 15,
+        minGapMs: 30, maxGapMs: 30 });
+    const events = [];
+    const rounds = [['a', 'a', 'b'], ['b', 'c', 'd']];
+    let round = 0;
+    const list = {
+        async ready() {},
+        async getNotes() { return rounds[round].map(noteId => ({noteId})); },
+        async checkList() {},
+        async advance() { round++; return 'new'; },
+    };
+    const detail = {
+        async checkAccess() {},
+        async open({noteId}) { events.push(noteId); return noteId !== 'b'; },
+        async verify() {},
+    };
+    const task = createNoteTask(list, detail, async ms => { events.push(ms); });
+    assert.deepEqual(await task.run(), {
+        reason: 'target', attemptedCount: 3, processedCount: 2, skippedCount: 1, scrolls: 1,
+    });
+    assert.deepEqual(events, ['a', 15, 30, 'b', 30, 'c', 15]);
+});
+
+test('等待参数错误时，在打开详情之前停止', async t => {
+    const original = { ...appConfig.task };
+    t.after(() => Object.assign(appConfig.task, original));
+    const task = createNoteTask({ async ready() { assert.fail('不应启动列表'); } }, {});
+    for (const bad of [{minGapMs: -1}, {maxGapMs: 2_147_483_648},
+        {minGapMs: 4, maxGapMs: 3}, {minStayMs: 1.5}]) {
+        Object.assign(appConfig.task, original, bad);
+        await assert.rejects(task.run(), RangeError);
+    }
+});
+
 test('本地双标签页测试，无真实站点请求', async t => {
+    const originalTask = { ...appConfig.task };
+    t.after(() => Object.assign(appConfig.task, originalTask));
     const browser = await chromium.launch(process.env.TEST_CHROMIUM ?
         { executablePath: process.env.TEST_CHROMIUM, args: ['--disable-gpu'] } : {});
     t.after(() => browser.close());
@@ -23,6 +62,8 @@ test('本地双标签页测试，无真实站点请求', async t => {
         if (!ids.includes(id)) return route.abort();
         received.push(id);
         if (mode === 'blocked') return route.fulfill({status:429,body:'blocked'});
+        if (mode === 'forbidden') return route.fulfill({status:403,body:'forbidden'});
+        if (mode === 'gone') return route.fulfill({status:410,body:'gone'});
         if (mode === 'missing') return route.fulfill({status:404,body:'missing'});
         const actual = mode === 'wrong' ? ids[1] : id;
         return route.fulfill({contentType:'text/html', body: url.searchParams.get('key') === 'demo'
@@ -48,7 +89,8 @@ test('本地双标签页测试，无真实站点请求', async t => {
     const notes = createNoteList(list);
     const page = createNotePage(detail);
     const task = createNoteTask(notes,page);
-    Object.assign(appConfig.task,{minStayMs:1,maxStayMs:2,targetCount:2,loadWaitMs:260,maxIdleRounds:2});
+    Object.assign(appConfig.task,{minStayMs:1,maxStayMs:2,minGapMs:5,maxGapMs:8,
+        targetCount:2,loadWaitMs:260,maxIdleRounds:2});
     assert.equal((await task.run()).reason, 'target');
     assert.deepEqual(received,ids.slice(0,2));
     received.length=0;
@@ -64,8 +106,34 @@ test('本地双标签页测试，无真实站点请求', async t => {
     const note={noteId:ids[0],href:appConfig.xhs.baseUrl+'/search_result/'+ids[0]+'?key=demo'};
     mode='missing';
     assert.equal(await page.open(note),false);
+    mode='gone';
+    assert.equal(await page.open(note),false);
     mode='wrong';
     await assert.rejects(page.open(note),/ID 不匹配/);
-    mode='blocked';
-    await assert.rejects(task.run(),/429/);
+    for (const [failure, match] of [['blocked', /429/], ['forbidden', /403/]]) {
+        received.length=0;
+        mode=failure;
+        await assert.rejects(task.run(),match);
+        assert.equal(received.length,1);
+    }
+    mode='normal';
+    for (const tab of [detail,list]) {
+        received.length=0;
+        const delays=[];
+        const guardedTask=createNoteTask(notes,page,async ms => {
+            delays.push(ms);
+            if (delays.length === 2) {
+                await tab.evaluate(() => {
+                    const warning=document.createElement('div');
+                    warning.textContent='请完成验证';
+                    document.body.append(warning);
+                });
+            }
+        });
+        await assert.rejects(guardedTask.run(), /已停止任务/);
+        assert.equal(received.length,1);
+        assert.equal(delays.length,2);
+        assert.ok(delays[0]>=1 && delays[0]<=2 && delays[1]>=5 && delays[1]<=8);
+        await tab.getByText('请完成验证').evaluate(el=>el.remove());
+    }
 });
