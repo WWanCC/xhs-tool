@@ -25,9 +25,13 @@ export const appConfig = {
 
     task: {
         keyword: "AI漫剧",
-        targetCount: 0, // 首次先验证两篇，0 表示不限制成功数
+        targetCount: 0, // 0 表示不限制成功数，首次试跑可改为 2
+        // 详情加载并校验成功后的停留时间（毫秒）
         minStayMs: 1000,
         maxStayMs: 2000,
+        // 从第二次尝试开始，打开下一篇前额外等待（毫秒），上一篇失效也会等待
+        minGapMs: 2000,
+        maxGapMs: 3000,
         scrollRatio: 0.5,
         maxIdleRounds: 4,
         maxScrolls: 300,
