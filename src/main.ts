@@ -29,7 +29,7 @@ async function main(): Promise<void> {
         // 3. 创建业务模块
         const searchPage = createSearchPage(page);
         const noteList = createNoteList(page);
-        const notePage = createNotePage(page);
+
 
         // 4. 打开小红书
         await searchPage.open();
@@ -49,31 +49,32 @@ async function main(): Promise<void> {
         log.info("Login verified");
 
         // 6. 搜索关键词
-        const keyword = "AI漫剧";
+        const keyword = appConfig.task.keyword;
 
         await searchPage.search(keyword);
 
         log.info({ keyword }, "Search completed");
 
-        // 7. 创建笔记任务
-        const noteTask = createNoteTask(
-            noteList,
-            notePage,
-        );
-
-        // 8. 执行笔记任务
-        await noteTask.run();
-
-        log.info("All note tasks completed");
-
+        // 搜索页始终保留，整个任务只创建一个独立详情页。
+        const detailPage = await session.context.newPage();
+        try {
+            const notePage = createNotePage(detailPage);
+            const task = createNoteTask(noteList, notePage);
+            const result = await task.run();
+            log.info(result, "Note task finished");
+            if (result.reason !== "target" && result.reason !== "end") {
+                process.exitCode = 1;
+            }
+        } finally {
+            if (!detailPage.isClosed()) await detailPage.close();
+        }
     } finally {
-        // 9. 关闭浏览器
         await session.close();
     }
 }
 
 main().catch((error: unknown) => {
-    log.error({ err: error }, "Application failed");
-
+    const message = error instanceof Error ? error.message : String(error);
+    log.error({ message: message.replace(/https?:\/\/[^\s"]+/g, "[URL]") }, "Application failed");
     process.exitCode = 1;
 });

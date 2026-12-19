@@ -9,7 +9,8 @@
   "scripts": {
     "dev": "tsx src/main.ts",
     "dev:watch": "tsx watch src/main.ts",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "tsc && node --test tests/offline.mjs",
+    "check": "tsc --noEmit"
   },
   "keywords": [],
   "author": "",

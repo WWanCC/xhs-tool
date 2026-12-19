@@ -23,6 +23,17 @@ export const appConfig = {
         baseUrl: "https://www.xiaohongshu.com",
     },
 
+    task: {
+        keyword: "AI漫剧",
+        targetCount: 0, // 首次先验证两篇，0 表示不限制成功数
+        minStayMs: 1000,
+        maxStayMs: 2000,
+        scrollRatio: 0.5,
+        maxIdleRounds: 4,
+        maxScrolls: 300,
+        loadWaitMs: 2500,
+    },
+
     // 超时配置（毫秒）
     timeout: {
         action: 10_000,
