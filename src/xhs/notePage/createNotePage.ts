@@ -41,24 +41,12 @@ export function createNotePage(page: Page) {
     }
 
     async function close(): Promise<void> {
-        // 1. 定位详情面板关闭按钮
-        const closeButton = page.locator(
-            ".close-circle .close"
-        );
-
-
-        // 3. 点击关闭按钮
-        await closeButton.click({
+        // 通过浏览器后退返回搜索列表
+        await page.goBack({
             timeout: appConfig.timeout.action,
         });
 
-        // 4. 等待关闭按钮消失
-        await closeButton.waitFor({
-            state: "hidden",
-            timeout: appConfig.timeout.action,
-        });
-
-        log.info("Note closed");
+        log.info("Browser back completed");
     }
 
     return {
