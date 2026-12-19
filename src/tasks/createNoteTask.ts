@@ -1,8 +1,10 @@
-
 import { createNoteList } from "../xhs/noteList/createNoteList.js";
 import { createNotePage } from "../xhs/notePage/createNotePage.js";
 
 import { logger } from "../logger.js";
+
+import { setTimeout } from "node:timers/promises";
+import { randomInt } from "node:crypto";
 
 type NoteList = ReturnType<typeof createNoteList>;
 type NotePage = ReturnType<typeof createNotePage>;
@@ -92,6 +94,17 @@ export function createNoteTask(
                 log.warn({ noteId }, "Note skipped");
                 continue;
             }
+
+            // 随机生成停留时间（1000～2000毫秒）
+            const stayTime = randomInt(1000, 2001);
+
+            log.info({
+                noteId,
+                stayTime,
+            }, "Staying on note");
+
+            // 在笔记详情页停留1～2秒
+            await setTimeout(stayTime);
 
             // 暂时不执行评论操作
 
