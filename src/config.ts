@@ -28,13 +28,19 @@ export const appConfig = {
         keyword: "AI漫剧",
 
         // 目标成功处理数量，0 表示不限制
-        targetCount: 0,
+        targetCount: 1, // 初次检查评论草稿只处理 1 篇
 
         // 打开帖子后的最短停留时间（毫秒）
-        minStayMs: 1000,
+        minStayMs: 2000,
 
         // 打开帖子后的最长停留时间（毫秒）
-        maxStayMs: 2000,
+        maxStayMs: 4000,
+
+        // 打开下一篇之前的最短等待时间（毫秒）
+        minGapMs: 2000,
+
+        // 打开下一篇之前的最长等待时间（毫秒）
+        maxGapMs: 3000,
 
         // 每次滚动的距离占可视区域高度的比例
         scrollRatio: 0.5,
@@ -46,7 +52,13 @@ export const appConfig = {
         maxScrolls: 300,
 
         // 等待列表加载新帖子的时间上限（毫秒）
-        loadWaitMs: 2500,
+        loadWaitMs: 3000,
+    },
+
+    // 只写入页面并回读，不提交。关闭后恢复仅浏览模式。
+    comment: {
+        enabled: true,
+        draftText: "这是一条测试草稿",
     },
 
     // 超时配置（毫秒）

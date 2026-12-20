@@ -2,10 +2,17 @@ import { randomInt } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { createNoteList } from "../xhs/noteList/createNoteList.js";
 import type { createNotePage } from "../xhs/notePage/createNotePage.js";
+import type { createCommentEditor } from "../xhs/commentEditor/createCommentEditor.js";
 import { appConfig } from "../config.js";
 import { logger } from "../logger.js";
 
 const log = logger.child({ module: "[noteTask]" });
+
+type DraftOptions = {
+    editor: ReturnType<typeof createCommentEditor>;
+    text: string;
+    review: (message: string) => Promise<void>;
+};
 
 function checkDelayRange(name: string, min: number, max: number) {
     // 定时器参数过大时 Node.js 会把等待缩短到 1 毫秒。
@@ -20,8 +27,38 @@ export function createNoteTask(
     notePage: ReturnType<typeof createNotePage>,
     wait: (ms: number) => Promise<void> = sleep,
 ) {
-    async function run() {
+    async function prepareDraft(noteId: string, draft: DraftOptions) {
+        const { editor, text, review } = draft;
+        await editor.activate();
+        if (await editor.hasContent()) {
+            await review("评论区已有内容，未覆盖。请先检查或复制已有内容，确认后结束任务。");
+            throw new Error("已保留原有评论内容，停止任务");
+        }
+
+        // 在填写前先确认是唯一的发送按钮。找不到或存在歧义时不写入。
+        const before = await editor.readSendState();
+        await noteList.checkList();
+        await notePage.verify(noteId);
+        await editor.fillDraft(text);
+        const after = await editor.readSendState(true);
+        await notePage.verify(noteId);
+        await editor.verifyDraft(text);
+        log.info({
+            noteId,
+            sendDisabledBefore: before.disabled,
+            sendDisabledAfter: after.disabled,
+        }, "评论草稿回读成功，已定位发送按钮，未点击");
+
+        // 详情页会被下一篇复用，必须在切换或关闭之前保留人工检查时间。
+        const state = after.disabled ? "禁用" : "可用";
+        await review(`草稿已填入，发送按钮${state}，程序未点击。请检查详情页，确认后将切换或关闭页面。`);
+        await notePage.verify(noteId);
+        await editor.verifyDraft(text);
+    }
+
+    async function run(draft?: DraftOptions) {
         const cfg = appConfig.task;
+        if (draft && !draft.text.trim()) throw new Error("评论草稿不能为空");
         checkDelayRange("minStayMs/maxStayMs", cfg.minStayMs, cfg.maxStayMs);
         checkDelayRange("minGapMs/maxGapMs", cfg.minGapMs, cfg.maxGapMs);
         const attemptedIds = new Set<string>();
@@ -63,6 +100,7 @@ export function createNoteTask(
                     log.info({ noteId, stayTime }, "Staying on note");
                     await wait(stayTime);
                     await notePage.verify(noteId);
+                    if (draft) await prepareDraft(noteId, draft);
                     processedIds.add(noteId);
                     log.info({ noteId, processedCount: processedIds.size }, "Note processing completed");
                 } catch (error) {
