@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "node --import=tsx src/main.ts",
     "dev:watch": "tsx watch src/main.ts",
-    "test": "tsc && node --test tests/offline.mjs tests/commentDraft.mjs",
+    "test": "tsc && node --test tests/offline.mjs tests/commentDraft.mjs tests/random.mjs",
     "check": "tsc --noEmit"
   },
   "keywords": [],

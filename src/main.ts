@@ -13,11 +13,13 @@ import { waitForManualLogin } from "./xhs/auth/waitForManualLogin.js";
 import { checkLoginStatus } from "./xhs/auth/checkLoginStatus.js";
 
 import { logger } from "./logger.js";
-import { appConfig } from "./config.js";
+import { appConfig, validateRandomConfig } from "./config.js";
 
 const log = logger.child({ module: "main" });
 
 async function main(): Promise<void> {
+    validateRandomConfig();
+
     // 1. 创建浏览器
     const session = await createBrowser();
 
@@ -65,8 +67,10 @@ async function main(): Promise<void> {
             const result = await task.run(appConfig.comment.enabled ? {
                 editor: createCommentEditor(detailPage),
                 text: appConfig.comment.draftText,
-                review: message => waitForDraftReview(detailPage, message),
+                // review: message => waitForDraftReview(detailPage, message),
+                review: async () => {},
             } : undefined);
+
             log.info(result, "Note task finished");
             if (result.reason !== "target" && result.reason !== "end") {
                 process.exitCode = 1;

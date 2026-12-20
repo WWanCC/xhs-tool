@@ -1,9 +1,9 @@
-import { randomInt } from "node:crypto";
+import * as random from "../utils/random.js";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { createNoteList } from "../xhs/noteList/createNoteList.js";
 import type { createNotePage } from "../xhs/notePage/createNotePage.js";
 import type { createCommentEditor } from "../xhs/commentEditor/createCommentEditor.js";
-import { appConfig } from "../config.js";
+import { appConfig, validateRandomConfig } from "../config.js";
 import { logger } from "../logger.js";
 
 const log = logger.child({ module: "[noteTask]" });
@@ -13,14 +13,6 @@ type DraftOptions = {
     text: string;
     review: (message: string) => Promise<void>;
 };
-
-function checkDelayRange(name: string, min: number, max: number) {
-    // 定时器参数过大时 Node.js 会把等待缩短到 1 毫秒。
-    if (!Number.isInteger(min) || !Number.isInteger(max) ||
-        min < 1 || max < min || max > 2_147_483_647) {
-        throw new RangeError(`${name} 配置无效，请使用 1～2147483647 毫秒的整数，最小值不能超过最大值`);
-    }
-}
 
 export function createNoteTask(
     noteList: ReturnType<typeof createNoteList>,
@@ -59,8 +51,8 @@ export function createNoteTask(
     async function run(draft?: DraftOptions) {
         const cfg = appConfig.task;
         if (draft && !draft.text.trim()) throw new Error("评论草稿不能为空");
-        checkDelayRange("minStayMs/maxStayMs", cfg.minStayMs, cfg.maxStayMs);
-        checkDelayRange("minGapMs/maxGapMs", cfg.minGapMs, cfg.maxGapMs);
+        validateRandomConfig();
+        const ranges = appConfig.random;
         const attemptedIds = new Set<string>();
         const processedIds = new Set<string>();
         let skippedCount = 0;
@@ -82,7 +74,7 @@ export function createNoteTask(
                 try {
                     // 已去重，且确实还有下一篇才等待。跨轮滚动及 404/410 后同样限速。
                     if (attemptedIds.size > 0) {
-                        const gapMs = randomInt(cfg.minGapMs, cfg.maxGapMs + 1);
+                        const gapMs = random.int(ranges.gapMs);
                         log.info({ gapMs }, "Waiting before next note");
                         await wait(gapMs);
                         // 上一篇可能在等待期间出现验证提示，先检查再导航。
@@ -96,7 +88,7 @@ export function createNoteTask(
                         log.warn({ noteId }, "Note unavailable");
                         continue;
                     }
-                    const stayTime = randomInt(cfg.minStayMs, cfg.maxStayMs + 1);
+                    const stayTime = random.int(ranges.stayMs);
                     log.info({ noteId, stayTime }, "Staying on note");
                     await wait(stayTime);
                     await notePage.verify(noteId);

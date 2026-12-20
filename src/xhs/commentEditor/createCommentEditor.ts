@@ -1,6 +1,10 @@
 import { errors, type Page } from "playwright";
+import { clickWithin } from "../../browser/clickWithin.js";
+import { logger } from "../../logger.js";
 import { appConfig } from "../../config.js";
 import { assertAccessible } from "../guard.js";
+
+const log = logger.child({ module: "[commentEditor]" });
 
 export function createCommentEditor(page: Page) {
     const timeout = appConfig.timeout.action;
@@ -20,20 +24,33 @@ export function createCommentEditor(page: Page) {
     const sendButton = page.locator(".right-btn-area button.btn.submit:visible")
         .and(page.getByRole("button", { name: "发送", exact: true }));
 
+    // 激活流程只能使用这三个控件。发送、取消都不参与选择。
+    const controls = { entry, placeholder, editor };
+    const buttons = ":is(.right-btn-area, button.btn.submit, button.btn.cancel)";
+    const outsideButtons = page.locator(`:is(span, #content-textarea):not(${buttons}, ${buttons} *)`);
+    async function clickControl(control: keyof typeof controls) {
+        await assertAccessible(page);
+        const target = controls[control].and(outsideButtons).filter({ hasNot: page.locator(buttons) });
+        const result = await clickWithin(target, appConfig.random.click, timeout);
+        log.info({ control, ...result }, "已点击评论区控件");
+    }
+
     async function activate(): Promise<void> {
         await assertAccessible(page);
         // first 仅用于等待任一入口出现。实际点击保持严格定位，有歧义就停止。
         await entry.or(placeholder).or(editor).first().waitFor({ state: "visible", timeout });
         if (await entry.isVisible()) {
-            await entry.click({ timeout });
+            await clickControl("entry");
+            await assertAccessible(page);
             await placeholder.or(editor).first().waitFor({ state: "visible", timeout });
         }
         if (await placeholder.isVisible()) {
-            await placeholder.click({ timeout });
+            await clickControl("placeholder");
+            await assertAccessible(page);
         }
         await editor.waitFor({ state: "visible", timeout });
         if (!await editor.isEditable({ timeout })) throw new Error("评论编辑器不可编辑");
-        if (!await focused.isVisible()) await editor.click({ timeout });
+        if (!await focused.isVisible()) await clickControl("editor");
         // fill 自身也会聚焦，必须在填写之前确认入口激活成功。
         await focused.waitFor({ state: "visible", timeout });
         await assertAccessible(page);

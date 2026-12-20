@@ -40,6 +40,17 @@ function fixture(mode, noteId) {
           const form = document.querySelector('form');
           const submit = form.querySelector('button.submit');
           window.events = [];
+          if (mode === 'positions') {
+            mask.innerHTML = '<span style="display:block;width:80px;height:24px">评论</span>';
+            window.positions = [];
+            document.addEventListener('pointerdown', e => {
+              window.positions.push([e.target.id || e.target.innerText, e.offsetX, e.offsetY]);
+            }, true);
+          }
+          if (mode === 'inside-buttons') {
+            mask.innerHTML = '<div class="right-btn-area"><button class="btn submit"><span>评论</span></button></div>';
+          }
+          if (mode === 'challenge-after-entry') mask.innerHTML = '<span>评论</span>';
           // 捕获意外点击、按键或表单提交，即使发送按钮处于禁用状态也记录指针按下。
           for (const type of ['pointerdown', 'click', 'keydown', 'submit']) {
             document.addEventListener(type, e => {
@@ -56,13 +67,20 @@ function fixture(mode, noteId) {
           mask.onclick = () => {
             events.push(mask.textContent.trim());
             if (mask.textContent.trim() === '评论') {
-              setTimeout(() => { mask.innerHTML = '<span>说点什么...</span>'; }, 50);
+              if (mode === 'challenge-after-entry') {
+                document.body.insertAdjacentHTML('beforeend', '<span>请完成验证</span>');
+              }
+              setTimeout(() => {
+                mask.innerHTML = mode === 'positions'
+                  ? '<span style="display:block;width:160px;height:40px">说点什么...</span>'
+                  : '<span>说点什么...</span>';
+              }, 50);
               return;
             }
             mask.remove();
             if (mode === 'wrong-note') document.querySelector('#noteContainer').setAttribute('note-id', '2'.repeat(24));
             if (mode === 'blocked') document.body.insertAdjacentHTML('beforeend', '<span>请完成验证</span>');
-            if (mode !== 'blurred') input.focus();
+            if (mode !== 'blurred' && mode !== 'positions') input.focus();
           };
           input.onclick = () => {
             events.push('editor-click');
@@ -86,7 +104,10 @@ test('离线评论编辑器，拦截所有请求', async t => {
         Object.assign(appConfig.task, oldTask);
         appConfig.timeout.action = oldTimeout;
     });
-    Object.assign(appConfig.task, { targetCount: 1, minStayMs: 1, maxStayMs: 1 });
+    const oldStay = appConfig.random.stayMs;
+    t.after(() => { appConfig.random.stayMs = oldStay; });
+    appConfig.random.stayMs = { min: 1, max: 1 };
+    appConfig.task.targetCount = 1;
     appConfig.timeout.action = 1500;
     const browser = await chromium.launch(process.env.TEST_CHROMIUM
         ? { executablePath: process.env.TEST_CHROMIUM, args: ['--disable-gpu'] } : {});
@@ -143,6 +164,43 @@ test('离线评论编辑器，拦截所有请求', async t => {
         assert.equal(result.processedCount, 1);
         assert.equal(result.reason, 'target');
         assert.deepEqual(f.opened, [id]);
+        await f.checkNoSend();
+    });
+
+    await t.test('配置传到评论、占位文字和编辑器，重绘后每一步分别换算落点', async t => {
+        const original = appConfig.random.click;
+        t.after(() => { appConfig.random.click = original; });
+        appConfig.random.click = { enabled: true, points: [{ xPct: 25, yPct: 75 }] };
+        const f = await setup(t, 'positions');
+        assert.equal((await f.run()).processedCount, 1);
+        assert.deepEqual(await f.page.evaluate(() => window.positions), [
+            ['评论', 20, 18], ['说点什么...', 40, 30], ['content-textarea', 90, 48],
+        ]);
+        assert.deepEqual(await f.events(), ['评论', '说点什么...', 'editor-click', 'input']);
+        await f.checkNoSend();
+    });
+
+    await t.test('关闭随机落点后仍能填写和检查草稿', async t => {
+        const original = appConfig.random.click;
+        t.after(() => { appConfig.random.click = original; });
+        appConfig.random.click = { enabled: false, points: [] };
+        const f = await setup(t, 'collapsed');
+        assert.equal((await f.run()).processedCount, 1);
+        assert.deepEqual(await f.events(), ['评论', '说点什么...', 'input']);
+        await f.checkNoSend();
+    });
+
+    await t.test('第一层入口点击后出现验证，第二层保持未点击', async t => {
+        const f = await setup(t, 'challenge-after-entry');
+        await assert.rejects(f.run(), /已停止任务/);
+        assert.deepEqual(await f.events(), ['评论']);
+        await f.checkNoSend();
+    });
+
+    await t.test('匹配的文字位于发送按钮内部时不能触发任何点击', async t => {
+        const f = await setup(t, 'inside-buttons');
+        await assert.rejects(f.run(), /Timeout/);
+        assert.deepEqual(await f.events(), []);
         await f.checkNoSend();
     });
 

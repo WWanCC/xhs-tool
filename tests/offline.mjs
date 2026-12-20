@@ -9,8 +9,11 @@ import { appConfig } from '../dist/config.js';
 test('间隔覆盖跨轮和失效链接，重复 ID、首篇和任务结束不多等', async t => {
     const original = { ...appConfig.task };
     t.after(() => Object.assign(appConfig.task, original));
-    Object.assign(appConfig.task, { targetCount: 2, minStayMs: 15, maxStayMs: 15,
-        minGapMs: 30, maxGapMs: 30 });
+    const originalRandom = { ...appConfig.random };
+    t.after(() => Object.assign(appConfig.random, originalRandom));
+    appConfig.task.targetCount = 2;
+    appConfig.random.stayMs = { min: 15, max: 15 };
+    appConfig.random.gapMs = { min: 30, max: 30 };
     const events = [];
     const rounds = [['a', 'a', 'b'], ['b', 'c', 'd']];
     let round = 0;
@@ -32,13 +35,16 @@ test('间隔覆盖跨轮和失效链接，重复 ID、首篇和任务结束不�
     assert.deepEqual(events, ['a', 15, 30, 'b', 30, 'c', 15]);
 });
 
-test('等待参数错误时，在打开详情之前停止', async t => {
-    const original = { ...appConfig.task };
-    t.after(() => Object.assign(appConfig.task, original));
+test('等待或落点配置错误时，在启动列表之前停止', async t => {
+    const original = { ...appConfig.random };
+    t.after(() => Object.assign(appConfig.random, original));
     const task = createNoteTask({ async ready() { assert.fail('不应启动列表'); } }, {});
-    for (const bad of [{minGapMs: -1}, {maxGapMs: 2_147_483_648},
-        {minGapMs: 4, maxGapMs: 3}, {minStayMs: 1.5}]) {
-        Object.assign(appConfig.task, original, bad);
+    for (const bad of [
+        { gapMs: { min: -1, max: 2 } }, { gapMs: { min: 1, max: 2_147_483_648 } },
+        { gapMs: { min: 4, max: 3 } }, { stayMs: { min: 1.5, max: 3 } },
+        { click: { enabled: true, points: [{ xPct: 120, yPct: 50 }] } }
+    ]) {
+        Object.assign(appConfig.random, original, bad);
         await assert.rejects(task.run(), RangeError);
     }
 });
@@ -89,8 +95,11 @@ test('本地双标签页测试，无真实站点请求', async t => {
     const notes = createNoteList(list);
     const page = createNotePage(detail);
     const task = createNoteTask(notes,page);
-    Object.assign(appConfig.task,{minStayMs:1,maxStayMs:2,minGapMs:5,maxGapMs:8,
-        targetCount:2,loadWaitMs:260,maxIdleRounds:2});
+    const originalRandom = { ...appConfig.random };
+    t.after(() => Object.assign(appConfig.random, originalRandom));
+    appConfig.random.stayMs = { min: 1, max: 2 };
+    appConfig.random.gapMs = { min: 5, max: 8 };
+    Object.assign(appConfig.task, { targetCount: 2, loadWaitMs: 260, maxIdleRounds: 2 });
     assert.equal((await task.run()).reason, 'target');
     assert.deepEqual(received,ids.slice(0,2));
     received.length=0;
